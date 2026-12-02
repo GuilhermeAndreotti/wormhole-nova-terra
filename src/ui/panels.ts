@@ -354,9 +354,9 @@ function destinationsCard(app: App): HTMLElement | null {
     h('div', { class: 'planet-list' },
       moons.map((m) => {
         const info = MOON_INFO[m.trait];
-        const left = g.usesLeft(`m${m.index}`, LANDINGS);
+        const left = g.usesLeft(`m${m.index}`, 1);
         return row(`background:radial-gradient(circle at 35% 35%, ${info.colors[0]}, ${info.colors[1]})`, m.name,
-          `${info.label} · ${fmt(m.gravity, 2)} g · ${Math.round(m.tempC)} °C`, left > 0 ? `${left}/${LANDINGS}` : 'esgotada', () => moonModal(app, m));
+          `${info.label} · ${fmt(m.gravity, 2)} g · ${Math.round(m.tempC)} °C`, left > 0 ? 'pousar' : 'explorada', () => moonModal(app, m));
       }),
       sys.station && row('background:#2a3044;color:#ffc14d;display:grid;place-items:center;font-size:11px', `${STATION_INFO[sys.station.kind].icon} ${sys.station.name}`,
         STATION_INFO[sys.station.kind].label, visit.used.st ? 'explorada' : 'acoplar', () => stationModal(app, sys.station!)),

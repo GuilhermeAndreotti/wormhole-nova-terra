@@ -678,7 +678,7 @@ export class Game {
     const planet = this.body(idx);
     if (!planet || !this.canMine(planet)) return { ok: false, msg: 'Condições extremas demais para pousar.' };
     const key = `m${idx}`;
-    if (this.usesLeft(key, LANDINGS) <= 0) return { ok: false, msg: 'Os depósitos acessíveis deste planeta se esgotaram.' };
+    if (this.usesLeft(key, landingsFor(idx)) <= 0) return { ok: false, msg: 'Os depósitos acessíveis deste planeta se esgotaram.' };
     const suit = this.suitCheck(planet);
     if (!suit.ok) return { ok: false, msg: suit.why };
     const tired = this.landStamina(planet);
@@ -1536,6 +1536,10 @@ export class Game {
 }
 
 export const LANDINGS = 2;
+/** Pousos por visita: luas rendem só um. */
+export function landingsFor(idx: number): number {
+  return idx >= MOON_BASE ? 1 : LANDINGS;
+}
 export const STAMINA_MAX = 100;
 export const LANDING_COST = 2;
 /** Depósitos de minério por pouso. */

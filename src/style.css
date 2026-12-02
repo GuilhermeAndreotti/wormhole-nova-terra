@@ -234,7 +234,9 @@ p { line-height: 1.5; margin: 0 0 10px; }
 .modal.tone-end { border-color: rgba(169,139,255,.6); width: min(720px, 100%); }
 .modal.tone-alien { border-color: rgba(120,255,200,.35); background: linear-gradient(180deg, rgba(6,18,20,.98), rgba(4,8,14,.98)); box-shadow: 0 0 60px rgba(80,255,200,.08), 0 30px 80px rgba(0,0,0,.7); }
 .modal.tone-alien .tx-meta { color: #7dffc8; }
-.modal-buttons.choices { flex-direction: column; align-items: stretch; }
+.modal-buttons.choices { flex-direction: column; align-items: stretch; justify-content: flex-start; flex-wrap: nowrap; overflow-y: auto; min-height: 120px; padding-top: 2px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.modal:has(.modal-buttons.choices) .modal-body { flex-shrink: 0; max-height: 40vh; }
+.modal-buttons.choices > * { flex-shrink: 0; }
 .btn.choice { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; }
 .btn.choice small { color: var(--muted); font-size: 12px; }
 .ending.mixed p:last-of-type { color: #ffb0a0; }

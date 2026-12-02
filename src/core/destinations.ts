@@ -53,10 +53,7 @@ const ROMAN = ['I', 'II', 'III', 'IV'];
 /** Luas reais do Sistema Solar. */
 const KNOWN_MOONS: Record<string, [string, MoonTrait][]> = {
   Terra: [['Lua', 'poeira']],
-  Marte: [['Fobos', 'poeira']],
-  Júpiter: [['Io', 'vulcanica'], ['Europa', 'oceano']],
-  Saturno: [['Titã', 'nevoa'], ['Encélado', 'criovulcanica']],
-  Netuno: [['Tritão', 'criovulcanica']],
+  Júpiter: [['Io', 'vulcanica']],
 };
 
 function makeMoon(rng: RNG, parent: Planet, trait: MoonTrait, name: string): Moon {
@@ -166,18 +163,16 @@ export function addDestinations(sys: StarSystem, galaxySeed: number): void {
   const rng = new RNG(hash32(sys.star.id, galaxySeed, 9091));
   const moons: Moon[] = [];
   const home = !!sys.star.home;
+  // Poucas luas pousáveis: no máximo uma por sistema (duas no Sistema Solar),
+  // para a exploração de um sistema não render minério demais.
   for (const p of sys.planets) {
-    if (!home && moons.length >= 4) break;
     const known = home ? KNOWN_MOONS[p.name] : undefined;
     if (known) {
       for (const [name, trait] of known) moons.push(makeMoon(rng, p, trait, name));
       continue;
     }
-    if (home || p.moons <= 0) continue;
-    const n = p.gas ? (rng.chance(0.7) ? (rng.chance(0.35) ? 2 : 1) : 0) : rng.chance(0.3) ? 1 : 0;
-    for (let i = 0; i < n && moons.length < 4; i++) {
-      moons.push(makeMoon(rng, p, pickTrait(rng, p), `${p.name} ${ROMAN[i]}`));
-    }
+    if (home || moons.length >= 1 || p.moons <= 0) continue;
+    if (rng.chance(p.gas ? 0.4 : 0.12)) moons.push(makeMoon(rng, p, pickTrait(rng, p), `${p.name} ${ROMAN[0]}`));
   }
   moons.forEach((m, i) => { m.index = MOON_BASE + i; });
   sys.moons = moons;

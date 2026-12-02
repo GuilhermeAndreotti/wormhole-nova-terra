@@ -2,7 +2,7 @@ import type { App } from './app';
 import type { StationId, StationLabel, ShipSync, SurfaceInfo, Challenge, Liquid, Biome, AlienSpecies } from '../render/shipView';
 import { h, fmt } from './dom';
 import { audio } from './audio';
-import { fmtLy, LANDINGS, LANDING_COST, DEPOSITS, STAMINA_MAX } from '../game/game';
+import { fmtLy, LANDING_COST, DEPOSITS, STAMINA_MAX, landingsFor } from '../game/game';
 import { Planet, KIND_INFO, planetLook, ATM_LABEL } from '../core/system';
 import { STAR_INFO } from '../core/galaxy';
 import { UPGRADES, UpgradeId, upgradeDef } from '../game/upgrades';
@@ -639,7 +639,7 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
   const sys = g.currentSystem;
   if (!sys) return [];
   return [...sys.planets.filter((p) => !p.gas && p.special !== 'terra'), ...(sys.moons ?? [])].map((p) => {
-    const left = g.usesLeft(`m${p.index}`, LANDINGS);
+    const left = g.usesLeft(`m${p.index}`, landingsFor(p.index));
     if (!g.canMine(p)) return { p, ok: false, why: 'Condições extremas: o módulo não aguenta' };
     if (left <= 0) return { p, ok: false, why: 'Depósitos acessíveis esgotados' };
     const suit = g.suitCheck(p);
@@ -647,7 +647,7 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
     const tired = g.landStamina(p);
     if (g.state.stamina < tired) return { p, ok: false, why: `Exausto: precisa de ${tired} de disposição (tem ${Math.floor(g.state.stamina)}). Salte para descansar.` };
     if (g.state.energy < LANDING_COST) return { p, ok: false, why: `Energia insuficiente (${LANDING_COST})` };
-    return { p, ok: true, why: `${left}/${LANDINGS} pousos · −${tired} disposição · ${Math.round(p.tempC)} °C${g.planetDark(p) > 0.5 ? ' · ● escuro' : ''}` };
+    return { p, ok: true, why: `${left}/${landingsFor(p.index)} pouso(s) · −${tired} disposição · ${Math.round(p.tempC)} °C${g.planetDark(p) > 0.5 ? ' · ● escuro' : ''}` };
   });
 }
 
@@ -666,7 +666,7 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
     sky: thin ? null : SKY[p.atm] ?? '#8a90a8',
     gravity: p.gravity,
     hot: p.kind === 'lava',
-    deposits: DEPOSITS,
+    deposits: moon ? Math.max(2, DEPOSITS - 1) : DEPOSITS,
     ...(moon ? moonChallenge(moon, used) : pickChallenge(p, used)),
     aliens: moon ? moonAliens(moon, used) : pickAliens(p, used),
     species: moon ? (moon.trait === 'nevoa' ? 'medusa' : 'serpente') : alienSpecies(p),
@@ -973,7 +973,7 @@ export function moonModal(app: App, m: Moon): void {
   const g = app.game;
   const parent = g.currentSystem?.planets[m.parent];
   const info = MOON_INFO[m.trait];
-  const left = g.usesLeft(`m${m.index}`, LANDINGS);
+  const left = g.usesLeft(`m${m.index}`, 1);
   app.showModal({
     title: m.name,
     icon: info.icon,
@@ -984,7 +984,7 @@ export function moonModal(app: App, m: Moon): void {
         h('span', null, 'Gravidade'), h('b', null, `${fmt(m.gravity, 2)} g`),
         h('span', null, 'Temperatura'), h('b', null, `${Math.round(m.tempC)} °C`),
         h('span', null, 'Atmosfera'), h('b', null, ATM_LABEL[m.atm]),
-        h('span', null, 'Pousos restantes'), h('b', null, `${left}/${LANDINGS}`),
+        h('span', null, 'Pousos restantes'), h('b', null, `${left}/1`),
       ),
     ),
     buttons: [
