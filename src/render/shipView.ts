@@ -1,4 +1,13 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { floorTextures, wallTextures, hullTextures, hazardTexture, groundTexture, horizonTexture, nebulaTexture } from './textures';
+
+/** Qualidade alta (sombras + bloom) em telas com mouse; celulares ficam no modo leve. */
+const HQ = typeof matchMedia === 'function' ? !matchMedia('(pointer: coarse)').matches : true;
 
 /**
  * Interior 3D da Aurora: o astronauta anda pela nave e interage com estações
@@ -14,7 +23,11 @@ export type StationId =
   | 'hatch' | 'blindagem' | 'coletor' | 'telescopio' | 'repair'
   | 'lander' | 'liftoff' | 'ore' | 'oreRich' | 'workbench' | 'ruin';
 
-export type Challenge = 'none' | 'river' | 'mountain' | 'ice' | 'geysers';
+export type Challenge = 'none' | 'river' | 'mountain' | 'ice' | 'geysers' | 'meteors' | 'storm' | 'spores';
+/** Flora e relevo da superfície. */
+export type Biome = 'floresta' | 'fungos' | 'gelo' | 'obsidiana' | 'enxofre' | 'mesas' | 'cristais';
+/** Espécie nativa de cada tipo de mundo. */
+export type AlienSpecies = 'aranha' | 'serpente' | 'medusa' | 'golem' | 'salamandra';
 export type Liquid = 'lava' | 'acid' | 'water';
 
 export type AreaId = 'in' | 'out' | 'surf';
@@ -33,6 +46,8 @@ export interface SurfaceInfo {
   challengeName: string;
   liquid?: Liquid; // rios e gêiseres
   aliens: number; // raramente > 0: criaturas hostis patrulhando
+  species?: AlienSpecies;
+  biome?: Biome;
   ruins: boolean; // raro: ruínas alienígenas na área de pouso
   /** Sistema de buraco negro: anos na Terra por minuto na superfície. */
   dilation?: number;
@@ -46,9 +61,20 @@ export interface SurfaceInfo {
 /** Alcance e meio-ângulo da visão dos alienígenas. */
 const ALIEN_SIGHT = 7;
 const ALIEN_FOV = 0.85;
+
+/** Cada espécie enxerga, anda e ataca de um jeito. */
+const ALIEN_SPEC: Record<AlienSpecies, { name: string; sight: number; fov: number; speed: number; dmg: number }> = {
+  aranha: { name: 'Uma aranha-de-rocha', sight: ALIEN_SIGHT, fov: ALIEN_FOV, speed: 1, dmg: 20 },
+  serpente: { name: 'Uma serpente das marés', sight: 8.5, fov: 0.55, speed: 1.2, dmg: 16 },
+  medusa: { name: 'Uma medusa tóxica', sight: 5.5, fov: 1.5, speed: 0.75, dmg: 24 },
+  golem: { name: 'Um golem de gelo', sight: 6, fov: 0.8, speed: 0.7, dmg: 32 },
+  salamandra: { name: 'Uma salamandra de magma', sight: 6.5, fov: 1.0, speed: 1.1, dmg: 22 },
+};
 const ALIEN_WALK = new Set(['.', '_', 'g', 's']);
 
 interface Alien {
+  kind: AlienSpecies;
+  spec: (typeof ALIEN_SPEC)[AlienSpecies];
   g: THREE.Group;
   legs: THREE.Object3D[];
   pos: THREE.Vector3;
@@ -202,6 +228,18 @@ export interface ShipSync {
   robotSkin: 'padrao' | 'laranja';
   /** Avarias ativas: estação onde consertar e texto do alarme. */
   faults: { station: StationId; text: string }[];
+  /** Identifica o sistema atual (para reconstruir os planetas ao longe). */
+  systemKey: string;
+  /** Planetas do sistema atual, vistos ao longe do lado de fora da nave. */
+  planets: DistantPlanet[];
+}
+
+export interface DistantPlanet {
+  c1: string;
+  c2: string;
+  size: number;
+  gas: boolean;
+  rings: boolean;
 }
 
 const OUT_X = 600;
@@ -210,7 +248,7 @@ const SURF_SIZE = 34;
 /** Meio degrau: diferença máxima de altura que dá pra subir andando é ~1 STEP. */
 const STEP = 0.55;
 /** Tiles onde se pode pisar (alguns perigosos). */
-const WALK = new Set(['.', '_', '~', 's', 'v', 'g']);
+const WALK = new Set(['.', '_', '~', 's', 'v', 'g', 'k']);
 const ZONES: [string, (c: number, r: number) => boolean][] = [
   ['Ponte de comando', (_c, r) => r <= 6],
   ['Laboratório', (c, r) => r >= 9 && r <= 13 && c < 10],
@@ -234,34 +272,6 @@ function cyl(rt: number, rb: number, h: number, m: THREE.Material, x = 0, y = 0,
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m);
   mesh.position.set(x, y, z);
   return mesh;
-}
-
-function panelTexture(base: string, line: string, size = 128): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d')!;
-  g.fillStyle = base;
-  g.fillRect(0, 0, size, size);
-  g.strokeStyle = line;
-  g.lineWidth = 3;
-  g.strokeRect(2, 2, size - 4, size - 4);
-  g.globalAlpha = 0.35;
-  g.lineWidth = 1;
-  g.beginPath();
-  g.moveTo(size / 2, 6);
-  g.lineTo(size / 2, size - 6);
-  g.stroke();
-  g.globalAlpha = 0.6;
-  g.fillStyle = line;
-  for (const [x, y] of [[10, 10], [size - 10, 10], [10, size - 10], [size - 10, size - 10]]) {
-    g.beginPath();
-    g.arc(x, y, 2.4, 0, Math.PI * 2);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
 }
 
 function glowTexture(): THREE.CanvasTexture {
@@ -310,6 +320,9 @@ class Astronaut {
   private suitMat = mat(0xe9edf5, { roughness: 0.55 });
   private uniMat = mat(0x24345f, { roughness: 0.75 });
   private phase = 0;
+  private suitParts: THREE.Object3D[] = [];
+  private uniParts: THREE.Object3D[] = [];
+  private blob!: THREE.Mesh;
 
   constructor() {
     const skin = mat(0xc99a78, { roughness: 0.8 });
@@ -349,11 +362,42 @@ class Astronaut {
     this.armR.add(limb(0.4, 0.065));
     const boots = mat(0x1a1f2e);
     for (const leg of [this.legL, this.legR]) leg.add(box(0.16, 0.1, 0.24, boots, 0, -0.68, 0.04));
+    // detalhes do traje (só aparecem com o traje vestido)
+    const trim = mat(0xf0a640, { roughness: 0.5 });
+    const padMat = mat(0xb9c2d4, { roughness: 0.6, flatShading: true });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 6, 14), mat(0x8a94aa, { metalness: 0.7, roughness: 0.3 }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 1.36;
+    const chest = box(0.2, 0.12, 0.06, mat(0x2a3044, { roughness: 0.4 }), 0, 1.12, 0.19);
+    chest.add(box(0.04, 0.03, 0.01, glow(0x4dffb0, 1.6), -0.05, 0.02, 0.035), box(0.04, 0.03, 0.01, glow(0xffc14d, 1.6), 0.03, 0.02, 0.035));
+    const stripe = cyl(0.207, 0.207, 0.04, trim, 0, 1.24, 0, 14);
+    this.suitParts.push(ring, chest, stripe);
+    for (const arm of [this.armL, this.armR]) {
+      const pad = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 0), padMat);
+      pad.scale.set(1, 0.7, 1);
+      const glove = new THREE.Mesh(new THREE.IcosahedronGeometry(0.075, 0), mat(0x3a4256, { flatShading: true }));
+      glove.position.y = -0.56;
+      const band = cyl(0.07, 0.07, 0.04, trim, 0, -0.3, 0, 10);
+      arm.add(pad, glove, band);
+      this.suitParts.push(pad, glove, band);
+    }
+    for (const leg of [this.legL, this.legR]) {
+      const knee = new THREE.Mesh(new THREE.IcosahedronGeometry(0.075, 0), padMat);
+      knee.position.set(0, -0.32, 0.06);
+      knee.scale.set(1, 0.8, 0.7);
+      leg.add(knee);
+      this.suitParts.push(knee);
+    }
+    // uniforme: gola e insígnia
+    const collar = cyl(0.13, 0.15, 0.06, mat(0x18223f), 0, 1.38, 0, 12);
+    const badge = box(0.06, 0.06, 0.02, mat(0xffc14d, { metalness: 0.8, roughness: 0.3, emissive: 0x332200, emissiveIntensity: 0.4 }), 0.09, 1.2, 0.19);
+    this.uniParts.push(collar, badge);
 
-    this.body.add(torso, belt, head, this.hair, this.helmet, this.visor, this.pack, this.legL, this.legR, this.armL, this.armR);
+    this.body.add(torso, belt, head, this.hair, this.helmet, this.visor, this.pack, this.legL, this.legR, this.armL, this.armR, ring, chest, stripe, collar, badge);
     const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.34, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.012;
+    this.blob = shadow;
     this.root.add(this.body, shadow);
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
     this.setSuit(false);
@@ -365,6 +409,14 @@ class Astronaut {
     this.visor.visible = on;
     this.pack.visible = on;
     this.hair.visible = !on;
+    for (const o of this.suitParts) o.visible = on;
+    for (const o of this.uniParts) o.visible = !on;
+  }
+
+  /** Sombra real (sol direcional) em vez da sombra redonda falsa. */
+  setRealShadow(on: boolean): void {
+    this.body.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = on; });
+    this.blob.visible = !on;
   }
 
   animate(dt: number, speed: number, working: boolean, floating: boolean): void {
@@ -406,7 +458,9 @@ export class ShipView {
   private ruinDone = false;
   private faultFx = new Map<StationObj, { light: THREE.PointLight; sparks: THREE.Mesh[]; flare: THREE.Sprite }>();
   private alarmEl!: HTMLElement;
-  private geysers: { c: number; r: number; x: number; z: number; phase: number; col: THREE.Mesh; vent: THREE.MeshStandardMaterial; light: THREE.PointLight }[] = [];
+  private geysers: { c: number; r: number; x: number; z: number; phase: number; col: THREE.Mesh; vent: THREE.MeshStandardMaterial; glowI: number }[] = [];
+  /** Poucas luzes compartilhadas pelos gêiseres em erupção (uma luz por gêiser pesava demais). */
+  private geyserLights: THREE.PointLight[] = [];
   private liquidMat: THREE.MeshStandardMaterial | null = null;
   private aliens: Alien[] = [];
   private suitHP = 100;
@@ -461,6 +515,24 @@ export class ShipView {
   private damage!: THREE.Group;
   private sparkLight!: THREE.PointLight;
   private workLight = new THREE.PointLight(0xffb060, 0, 4);
+  private composer: EffectComposer | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  private nebula!: THREE.Mesh;
+  private bigStars!: THREE.Points;
+  private planets = new THREE.Group();
+  // desafios novos da superfície
+  private hazardField: [number, number] | null = null;
+  private meteors: { ring: THREE.Mesh; ringMat: THREE.MeshBasicMaterial; rock: THREE.Mesh; x: number; z: number; t: number; sx: number; sz: number }[] = [];
+  private meteorCd = 1;
+  private impactLight: THREE.PointLight | null = null;
+  private pods: { x: number; z: number; g: THREE.Group; mat: THREE.MeshStandardMaterial; state: 'idle' | 'swell' | 'gone'; t: number; cloud: THREE.Sprite }[] = [];
+  private dust: THREE.Points | null = null;
+  private stormT = 0;
+  private stormWarned = false;
+  private stormDir = new THREE.Vector2(1, 0);
+  private baseFog: { near: number; far: number } | null = null;
+  private planetKey = '';
+  private sunDir = new THREE.Vector3(-0.55, 0.42, -0.72).normalize();
 
   // DOM
   private labelsEl: HTMLElement;
@@ -480,7 +552,22 @@ export class ShipView {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    this.renderer.setPixelRatio(Math.min(HQ ? 2 : 1.5, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = HQ;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(0x02030a);
+    // reflexos suaves nos metais (mapa de ambiente gerado uma vez)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    pmrem.dispose();
+    if (HQ) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 0.9);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+    }
 
     const div = (cls: string, html = '') => {
       const d = document.createElement('div');
@@ -614,18 +701,21 @@ export class ShipView {
     }
 
     if (id === 'in') {
-      const floorMat = mat(0xffffff, { map: panelTexture('#1b2236', '#33406a'), roughness: 0.85, metalness: 0.15 });
+      const ft = floorTextures();
+      const floorMat = mat(0xffffff, { map: ft.map, roughnessMap: ft.rough, roughness: 1, metalness: 0.25 });
       group.add(instanced(new THREE.BoxGeometry(1, 0.1, 1), floorMat, floor.map(([x, , z]) => [x, -0.05, z])));
-      const wallMat = mat(0xffffff, { map: panelTexture('#222a3e', '#3a4668'), roughness: 0.75 });
+      const wt = wallTextures();
+      const wallMat = mat(0xffffff, { map: wt.map, roughnessMap: wt.rough, roughness: 1, metalness: 0.2 });
       group.add(instanced(new THREE.BoxGeometry(1, 2.2, 1), wallMat, walls));
       group.add(instanced(new THREE.BoxGeometry(1, 0.8, 1), wallMat, winLow));
-      group.add(instanced(new THREE.BoxGeometry(1.0, 0.06, 1.0), mat(0x3c4a70, { emissive: 0x101a3a, emissiveIntensity: 0.5 }), caps));
+      group.add(instanced(new THREE.BoxGeometry(1.0, 0.06, 1.0), mat(0x222a42, { emissive: 0x0a1230, emissiveIntensity: 0.4, roughness: 0.6, metalness: 0.4 }), caps));
       const glassMat = new THREE.MeshStandardMaterial({ color: 0x6fb8ff, transparent: true, opacity: 0.12, roughness: 0.05, metalness: 0.6, depthWrite: false });
       group.add(instanced(new THREE.BoxGeometry(0.96, 1.4, 0.96), glassMat, glass));
     } else if (id === 'surf') {
       this.buildGround(a, floor);
     } else {
-      const hullMat = mat(0xffffff, { map: panelTexture('#8c94a8', '#5d667e'), roughness: 0.55, metalness: 0.55 });
+      const ht = hullTextures();
+      const hullMat = mat(0xffffff, { map: ht.map, roughnessMap: ht.rough, roughness: 1, metalness: 0.3 });
       group.add(instanced(new THREE.BoxGeometry(1, 0.3, 1), hullMat, floor.map(([x, , z]) => [x, -0.15, z])));
     }
 
@@ -672,6 +762,16 @@ export class ShipView {
       const st: StationObj = { id: sid, n: n++, baseY, area: id, tiles, center: new THREE.Vector3(cx, 0, cz), label, pips: [], marker, root };
       this.stations.push(st);
       this.buildStation(st);
+    }
+    if (HQ && id !== 'in') {
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mm = m.material as THREE.Material;
+        if (mm.transparent || (mm as THREE.MeshBasicMaterial).isMeshBasicMaterial || m.userData.noShadow) return;
+        m.castShadow = true;
+        m.receiveShadow = true;
+      });
     }
     return a;
   }
@@ -1030,6 +1130,18 @@ export class ShipView {
       const [x, z] = this.tileCenter(a, 11, r);
       a.group.add(box(0.06, 0.02, 0.6, strip, x - 1.35, 0.01, z), box(0.06, 0.02, 0.6, strip, x + 1.35, 0.01, z));
     }
+    // faixas de perigo no piso: frente da eclusa e em volta do reator
+    const hz = new THREE.MeshStandardMaterial({ map: hazardTexture(), roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1 });
+    const stripeAt = (c: number, r: number, w: number, d: number) => {
+      const p = at(c, r, 0.004);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), hz);
+      m.rotation.x = -Math.PI / 2;
+      m.position.copy(p);
+      a.group.add(m);
+    };
+    stripeAt(17, 16, 1.6, 0.22);
+    stripeAt(11, 24.5, 6.4, 0.18);
+    stripeAt(11, 26.5, 6.4, 0.18);
     // cadeira do comandante
     const seat = new THREE.Group();
     const chairMat = mat(0x3a2f4f, { roughness: 0.6 });
@@ -1097,7 +1209,18 @@ export class ShipView {
     this.sunLight = new THREE.DirectionalLight(0xffffff, 2.4);
     this.sunLight.position.set(cx - 30, 40, cz - 25);
     this.sunLight.target.position.set(cx, 0, cz);
-    g.add(this.sunLight, this.sunLight.target, new THREE.AmbientLight(0x6070a0, 0.55));
+    if (HQ) {
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      const sc = this.sunLight.shadow.camera;
+      sc.left = sc.bottom = -16;
+      sc.right = sc.top = 16;
+      sc.near = 1;
+      sc.far = 120;
+      this.sunLight.shadow.bias = -0.0006;
+      this.sunLight.shadow.normalBias = 0.03;
+    }
+    g.add(this.sunLight, this.sunLight.target, new THREE.AmbientLight(0x6070a0, 0.4));
   }
 
   private buildSky(): void {
@@ -1116,8 +1239,27 @@ export class ShipView {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false }));
+    this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, depthWrite: false, fog: false }));
     this.stars.renderOrder = -2;
+    // estrelas mais brilhantes, poucas e maiores
+    const nb = 220;
+    const bp = new Float32Array(nb * 3);
+    for (let i = 0; i < nb; i++) {
+      const u = Math.random() * 2 - 1;
+      const t = Math.random() * Math.PI * 2;
+      const s = Math.sqrt(1 - u * u);
+      bp.set([s * Math.cos(t) * 790, u * 790, s * Math.sin(t) * 790], i * 3);
+    }
+    const bgeo = new THREE.BufferGeometry();
+    bgeo.setAttribute('position', new THREE.BufferAttribute(bp, 3));
+    this.bigStars = new THREE.Points(bgeo, new THREE.PointsMaterial({ size: 3.2, sizeAttenuation: false, map: glowTexture(), color: 0xe8eeff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    this.bigStars.renderOrder = -2;
+    this.stars.add(this.bigStars);
+    // nebulosa e faixa da galáxia ao fundo
+    this.nebula = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.MeshBasicMaterial({ map: nebulaTexture(), side: THREE.BackSide, depthWrite: false, fog: false }));
+    this.nebula.renderOrder = -4;
+    this.nebula.rotation.z = 0.35;
+    this.scene.add(this.nebula, this.planets);
     this.sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xfff0c0, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.sun.scale.set(140, 140, 1);
     this.sun.renderOrder = -1;
@@ -1307,8 +1449,25 @@ export class ShipView {
     const map = this.genSurface(info);
     this.areas.surf = this.buildArea('surf', map.grid, SURF_X, 0, map.heights);
     this.spawnAliens(info.aliens);
+    this.precompile(this.areas.surf.group);
     this.areas.surf.group.visible = false;
     await this.travel('surf');
+  }
+
+  /**
+   * Compila de uma vez os shaders de tudo que começa escondido (jatos dos gêiseres,
+   * meteoros, nuvens de esporos…). Sem isso, a primeira aparição de cada um travava o jogo.
+   */
+  private precompile(group: THREE.Object3D): void {
+    const hidden: THREE.Object3D[] = [];
+    group.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    // só as luzes da superfície contam (é com elas que o jogo vai renderizar)
+    const others = [this.areas.in.group, this.areas.out.group].map((g) => [g, g.visible] as const);
+    for (const [g] of others) g.visible = false;
+    group.visible = true;
+    this.renderer.compile(this.scene, this.camera);
+    for (const [g, v] of others) g.visible = v;
+    for (const o of hidden) o.visible = false;
   }
 
   get oresLeft(): number {
@@ -1356,6 +1515,13 @@ export class ShipView {
     for (const st of this.stations.filter((x) => x.area === 'surf')) st.label.remove();
     this.stations = this.stations.filter((x) => x.area !== 'surf');
     this.areas.surf = undefined;
+    this.meteors = [];
+    this.pods = [];
+    this.geyserLights = [];
+    this.dust = null;
+    this.impactLight = null;
+    this.hazardField = null;
+    this.stormT = 0;
   }
 
   private genSurface(info: SurfaceInfo): { grid: string[]; heights: number[][] } {
@@ -1385,6 +1551,7 @@ export class ShipView {
     const toCR = (u: number, t: number): [number, number] => (vertical ? [u, t] : [t, u]);
     const toUT = (c: number, r: number): [number, number] => (vertical ? [c, r] : [r, c]);
     let geyserField: [number, number] | null = null;
+    this.hazardField = null;
 
     switch (info.challenge) {
       case 'river': {
@@ -1472,6 +1639,20 @@ export class ShipView {
         };
         break;
       }
+      case 'meteors':
+      case 'spores': {
+        // cratera (meteoros) ou campo de casulos (esporos) longe do módulo
+        const f: [number, number] = [mid + Math.round(Math.cos(ang) * 9), mid + Math.round(Math.sin(ang) * 9)];
+        this.hazardField = f;
+        for (let r = 2; r < N - 2; r++) for (let c = 2; c < N - 2; c++) if (Math.hypot(c - f[0], r - f[1]) < 7.5) feature.add(K(c, r));
+        rich = (c, r) => Math.hypot(c - f[0], r - f[1]) < 3.5;
+        break;
+      }
+      case 'storm': {
+        // os depósitos ricos ficam longe: é preciso atravessar a área entre as rajadas
+        rich = (c, r) => Math.hypot(c - mid, r - mid) > 11;
+        break;
+      }
       case 'geysers': {
         geyserField = [mid + Math.round(Math.cos(ang) * 9), mid + Math.round(Math.sin(ang) * 9)];
         const [fc, fr] = geyserField;
@@ -1485,7 +1666,7 @@ export class ShipView {
     const nearLander = (c: number, r: number) => Math.hypot(c - mid + 0.5, r - mid + 0.5) < 4;
     for (let r = 2; r < N - 2; r++) {
       for (let c = 2; c < N - 2; c++) {
-        if (g[r][c] === '.' && hts[r][c] === 0 && !feature.has(K(c, r)) && !nearLander(c, r) && rnd() < 0.07) g[r][c] = '#';
+        if (g[r][c] === '.' && hts[r][c] === 0 && !feature.has(K(c, r)) && !nearLander(c, r) && rnd() < (info.challenge === 'storm' ? 0.12 : 0.07)) g[r][c] = '#';
       }
     }
     for (const [c, r] of [[mid - 1, mid - 1], [mid, mid - 1], [mid - 1, mid], [mid, mid]]) g[r][c] = 'P';
@@ -1568,6 +1749,18 @@ export class ShipView {
       };
       if (!placeDeposit('U', open, reach)) placeDeposit('U', () => true, reach);
     }
+    // casulos de esporos: espalhados no campo, nunca colados nos depósitos
+    if (info.challenge === 'spores' && this.hazardField) {
+      const [fc, fr] = this.hazardField;
+      for (let r = 2; r < N - 2; r++) {
+        for (let c = 2; c < N - 2; c++) {
+          if (g[r][c] !== '.' || Math.hypot(c - fc, r - fr) > 6.5 || rnd() > 0.3) continue;
+          let near = false;
+          for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if ('OQUk'.includes(g[r + dr][c + dc])) near = true;
+          if (!near) g[r][c] = 'k';
+        }
+      }
+    }
     return { grid: g.map((row) => row.join('')), heights: hts };
   }
 
@@ -1580,6 +1773,11 @@ export class ShipView {
       let x = (info.seed * 9301 + 49297) % 233280;
       return () => ((x = (x * 9301 + 49297) % 233280) / 233280);
     })();
+    // cada planeta puxa a paleta um pouco para um lado (mesma família de cores)
+    const shift = (rand() - 0.5) * 0.07;
+    c1.offsetHSL(shift, (rand() - 0.5) * 0.1, 0);
+    c2.offsetHSL(shift, 0, 0);
+    const flora: { x: number; y: number; z: number; s: number }[] = [];
     const tmp = new THREE.Color();
     const ground: [number, number, number][] = [];
     const cols: { x: number; z: number; h: number }[] = [];
@@ -1601,16 +1799,21 @@ export class ShipView {
         else if (ch === '_') ice.push([x, -0.1, z]);
         else if (h > 0) cols.push({ x, z, h });
         else ground.push([x, -0.1, z]);
-        if (ch === '#') rocks.push({ x: x + (rand() - 0.5) * 0.3, y: h, z: z + (rand() - 0.5) * 0.3, s: 0.55 + rand() * 0.45 });
+        if (ch === '#') {
+          const inner = r > 1 && c > 1 && r < a.H - 2 && c < a.W - 2;
+          if (info.biome && inner && rand() < 0.45) flora.push({ x: x + (rand() - 0.5) * 0.2, y: h, z: z + (rand() - 0.5) * 0.2, s: 0.8 + rand() * 0.5 });
+          else rocks.push({ x: x + (rand() - 0.5) * 0.3, y: h, z: z + (rand() - 0.5) * 0.3, s: 0.55 + rand() * 0.45 });
+        }
         if (ch === 'g') this.addGeyser(g, x, z, c, r, rand() * 5);
       }
     }
-    const tiles = instanced(new THREE.BoxGeometry(1, 0.2, 1), mat(0xffffff, { roughness: 0.95, metalness: 0.05 }), ground);
+    const groundMap = groundTexture();
+    const tiles = instanced(new THREE.BoxGeometry(1, 0.2, 1), mat(0xffffff, { map: groundMap, roughness: 0.95, metalness: 0.05 }), ground);
     ground.forEach((_, i) => tiles.setColorAt(i, tmp.copy(c1).lerp(c2, 0.28 + rand() * 0.1)));
     g.add(tiles);
     // terraços da montanha: colunas que sobem do chão
     if (cols.length) {
-      const colMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(0xffffff, { roughness: 0.9 }), cols.length);
+      const colMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat(0xffffff, { map: groundMap, roughness: 0.9 }), cols.length);
       const o = new THREE.Object3D();
       cols.forEach((cl, i) => {
         o.position.set(cl.x, (cl.h + 0.2) / 2 - 0.2, cl.z);
@@ -1649,7 +1852,9 @@ export class ShipView {
       g.add(new THREE.PointLight(L === 'lava' ? 0xff6a20 : L === 'acid' ? 0x00ffa6 : 0x4a8aff, L === 'water' ? 0 : 3, 30));
     } else this.liquidMat = null;
     // o terreno continua até o horizonte
-    const plane = new THREE.Mesh(new THREE.CircleGeometry(160, 48), mat(c2.getHex(), { roughness: 1 }));
+    const hor = horizonTexture();
+    const plane = new THREE.Mesh(new THREE.CircleGeometry(160, 48), mat(tmp.copy(c1).lerp(c2, 0.55).getHex(), { map: hor, roughness: 1 }));
+    plane.userData.noShadow = true;
     plane.rotation.x = -Math.PI / 2;
     plane.position.set(a.ox, -0.15, a.oz);
     g.add(plane);
@@ -1670,6 +1875,15 @@ export class ShipView {
       rockMesh.setColorAt(i, tmp.copy(c2).lerp(c1, rand() * 0.3).multiplyScalar(0.8));
     });
     g.add(rockMesh);
+    if (info.biome) {
+      for (let i = 0; i < 70; i++) {
+        const an = rand() * Math.PI * 2;
+        const d = 20 + rand() * 45;
+        flora.push({ x: a.ox + Math.cos(an) * d, y: 0, z: a.oz + Math.sin(an) * d, s: 1.2 + rand() * 1.8 });
+      }
+      this.buildFlora(g, info.biome, flora, c1, c2, rand);
+    }
+    this.buildChallengeFx(a, info, rand);
     // pedrinhas soltas e rachaduras (só decoração, no chão plano)
     const flat = floor.filter(([x, , z]) => {
       const [c, r] = this.tileOf(a, x, z);
@@ -1689,6 +1903,17 @@ export class ShipView {
     this.surfSun = new THREE.DirectionalLight(0xffffff, 2.6 * dim);
     this.surfSun.position.set(a.ox - 20, 30, a.oz - 14);
     this.surfSun.target.position.set(a.ox, 0, a.oz);
+    if (HQ) {
+      this.surfSun.castShadow = true;
+      this.surfSun.shadow.mapSize.set(1024, 1024);
+      const sc = this.surfSun.shadow.camera;
+      sc.left = sc.bottom = -15;
+      sc.right = sc.top = 15;
+      sc.near = 1;
+      sc.far = 100;
+      this.surfSun.shadow.bias = -0.0006;
+      this.surfSun.shadow.normalBias = 0.03;
+    }
     g.add(this.surfSun, this.surfSun.target);
     this.surfSun.color.copy(this.sunLight.color);
     // frio extremo: cristais de gelo espalhados; calor extremo: rachaduras incandescentes
@@ -1702,6 +1927,304 @@ export class ShipView {
       for (const [x, , z] of flat) if (rand() < 0.07) cracks.push([x + (rand() - 0.5) * 0.5, 0.005, z + (rand() - 0.5) * 0.5]);
       g.add(instanced(new THREE.BoxGeometry(0.6, 0.02, 0.05), glow(0xff7a30, 1.4), cracks));
     }
+  }
+
+  /** Flora/relevo low-poly do bioma: substitui parte das rochas e enfeita o horizonte. */
+  private buildFlora(g: THREE.Group, biome: Biome, pts: { x: number; y: number; z: number; s: number }[], c1: THREE.Color, c2: THREE.Color, rand: () => number): void {
+    if (!pts.length) return;
+    const FOLIAGE = [0x3fbf8f, 0xc04f9f, 0xd9862f, 0x6fcf4f, 0x4f8fdf];
+    const leaf = FOLIAGE[Math.floor(rand() * FOLIAGE.length)];
+    const GLOW = [0x7affc0, 0xff7ad0, 0x7ab8ff, 0xffd27a];
+    const glowCol = GLOW[Math.floor(rand() * GLOW.length)];
+    type Part = { geo: THREE.BufferGeometry; m: THREE.Material; y: (h: number) => number; sy: (h: number) => number; sxz?: number; dx?: number };
+    const flat = (color: number, o: THREE.MeshStandardMaterialParameters = {}) => mat(color, { flatShading: true, roughness: 0.8, ...o });
+    let parts: Part[];
+    switch (biome) {
+      case 'floresta':
+        parts = [
+          { geo: new THREE.CylinderGeometry(0.07, 0.11, 1, 5), m: flat(0x5a3a2a), y: (h) => h / 2, sy: (h) => h },
+          { geo: new THREE.IcosahedronGeometry(0.55, 0), m: flat(leaf, { roughness: 0.7 }), y: (h) => h + 0.25, sy: () => 0.9 },
+          { geo: new THREE.IcosahedronGeometry(0.38, 0), m: flat(new THREE.Color(leaf).offsetHSL(0, 0, 0.08).getHex()), y: (h) => h + 0.7, sy: () => 0.9, dx: 0.12 },
+        ];
+        break;
+      case 'fungos':
+        parts = [
+          { geo: new THREE.CylinderGeometry(0.08, 0.14, 1, 6), m: flat(0xe8dcc8), y: (h) => h / 2, sy: (h) => h },
+          { geo: new THREE.SphereGeometry(0.55, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2), m: flat(glowCol, { emissive: glowCol, emissiveIntensity: 0.55 }), y: (h) => h - 0.05, sy: () => 0.8 },
+        ];
+        break;
+      case 'gelo':
+        parts = [
+          { geo: new THREE.ConeGeometry(0.3, 1, 5), m: flat(0xcfeaff, { emissive: 0x2a5a8a, emissiveIntensity: 0.35, roughness: 0.15, metalness: 0.1 }), y: (h) => h * 0.9, sy: (h) => h * 1.8 },
+          { geo: new THREE.ConeGeometry(0.18, 1, 5), m: flat(0xe8f6ff, { roughness: 0.2 }), y: (h) => h * 0.45, sy: (h) => h * 0.9, dx: 0.28 },
+        ];
+        break;
+      case 'obsidiana':
+        parts = [
+          { geo: new THREE.ConeGeometry(0.26, 1, 4), m: flat(0x17131c, { roughness: 0.2, metalness: 0.6 }), y: (h) => h * 0.75, sy: (h) => h * 1.5 },
+          { geo: new THREE.OctahedronGeometry(0.12, 0), m: glow(0xff6a20, 1.8), y: () => 0.08, sy: () => 0.5, dx: 0.22 },
+        ];
+        break;
+      case 'enxofre':
+        parts = [
+          { geo: new THREE.OctahedronGeometry(0.3, 0), m: flat(0xe8d84a, { emissive: 0x6a5a00, emissiveIntensity: 0.4, roughness: 0.4 }), y: (h) => h * 0.5, sy: (h) => h * 1.6 },
+          { geo: new THREE.OctahedronGeometry(0.18, 0), m: flat(0xf3e98a, { roughness: 0.4 }), y: (h) => h * 0.3, sy: (h) => h, dx: 0.26 },
+        ];
+        break;
+      case 'cristais': {
+        const cc = rand() < 0.5 ? 0xa98bff : 0x5af0ff;
+        parts = [
+          { geo: new THREE.OctahedronGeometry(0.28, 0), m: flat(cc, { emissive: cc, emissiveIntensity: 0.9, roughness: 0.15, metalness: 0.2 }), y: (h) => h * 0.65, sy: (h) => h * 3 },
+          { geo: new THREE.OctahedronGeometry(0.17, 0), m: flat(cc, { emissive: cc, emissiveIntensity: 0.7, roughness: 0.15 }), y: (h) => h * 0.35, sy: (h) => h * 1.8, dx: 0.3 },
+        ];
+        break;
+      }
+      default: // mesas: colunas de rocha com topo plano
+        parts = [
+          { geo: new THREE.CylinderGeometry(0.42, 0.58, 1, 6), m: flat(new THREE.Color(c2).lerp(c1, 0.25).getHex()), y: (h) => (h * 1.4) / 2, sy: (h) => h * 1.4 },
+          { geo: new THREE.CylinderGeometry(0.5, 0.44, 0.22, 6), m: flat(new THREE.Color(c1).lerp(c2, 0.3).getHex()), y: (h) => h * 1.4 + 0.1, sy: () => 1 },
+        ];
+    }
+    const o = new THREE.Object3D();
+    const meta = pts.map((p) => ({ ...p, h: (0.9 + rand() * 0.8) * p.s, rot: rand() * Math.PI * 2, tilt: (rand() - 0.5) * 0.12 }));
+    for (const part of parts) {
+      const mesh = new THREE.InstancedMesh(part.geo, part.m, meta.length);
+      meta.forEach((p, i) => {
+        const dx = (part.dx ?? 0) * p.s;
+        o.position.set(p.x + Math.cos(p.rot) * dx, p.y + part.y(p.h), p.z + Math.sin(p.rot) * dx);
+        o.rotation.set(p.tilt, p.rot, p.tilt * 0.6);
+        const sxz = (part.sxz ?? 1) * p.s;
+        o.scale.set(sxz, part.sy(p.h), sxz);
+        o.updateMatrix();
+        mesh.setMatrixAt(i, o.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      g.add(mesh);
+    }
+  }
+
+  /** Objetos dos desafios novos: meteoros, casulos de esporos e poeira da tempestade. */
+  private buildChallengeFx(a: Area, info: SurfaceInfo, rand: () => number): void {
+    const g = a.group;
+    if (info.challenge === 'meteors' && this.hazardField) {
+      // borda da cratera
+      const [fx, fz] = this.tileCenter(a, ...this.hazardField);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(6.6, 0.35, 4, 28), mat(new THREE.Color(info.ground2).multiplyScalar(0.7).getHex(), { flatShading: true, roughness: 1 }));
+      rim.rotation.x = Math.PI / 2;
+      rim.scale.z = 0.5;
+      rim.position.set(fx, 0, fz);
+      rim.userData.noShadow = true;
+      g.add(rim);
+      for (let i = 0; i < 6; i++) {
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0, depthWrite: false });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.05, 24), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.visible = false;
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), mat(0x3a2a22, { flatShading: true, emissive: 0xff6a20, emissiveIntensity: 1.4 }));
+        rock.visible = false;
+        g.add(ring, rock);
+        this.meteors.push({ ring, ringMat, rock, x: 0, z: 0, t: -1, sx: 0, sz: 0 });
+      }
+      this.impactLight = new THREE.PointLight(0xffa050, 0, 9);
+      g.add(this.impactLight);
+      this.meteorCd = 1.5;
+    }
+    if (info.challenge === 'spores') {
+      const col = rand() < 0.5 ? 0x9aff5a : 0xff6ad0;
+      for (let r = 0; r < a.H; r++) {
+        for (let c = 0; c < a.W; c++) {
+          if (a.grid[r][c] !== 'k') continue;
+          const [x, z] = this.tileCenter(a, c, r);
+          const pg = new THREE.Group();
+          const m = mat(col, { flatShading: true, emissive: col, emissiveIntensity: 0.6, roughness: 0.5 });
+          const pod = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), m);
+          pod.position.y = 0.32;
+          pod.scale.set(1, 1.2, 1);
+          const stem = cyl(0.05, 0.09, 0.2, mat(0x4a3a2a, { flatShading: true }), 0, 0.1, 0, 5);
+          pg.add(pod, stem);
+          pg.position.set(x, 0, z);
+          const cloud = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: col, transparent: true, opacity: 0, depthWrite: false }));
+          cloud.position.set(x, 0.6, z);
+          cloud.visible = false;
+          g.add(pg, cloud);
+          this.pods.push({ x, z, g: pg, mat: m, state: 'idle', t: rand() * 3, cloud });
+        }
+      }
+    }
+    if (info.challenge === 'storm') {
+      const n = 900;
+      const pos = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) pos.set([(rand() - 0.5) * 30, rand() * 4, (rand() - 0.5) * 30], i * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.dust = new THREE.Points(geo, new THREE.PointsMaterial({ color: new THREE.Color(info.ground).lerp(new THREE.Color(0xffffff), 0.3), size: 0.09, transparent: true, opacity: 0, depthWrite: false }));
+      this.dust.frustumCulled = false;
+      g.add(this.dust);
+      const an = rand() * Math.PI * 2;
+      this.stormDir.set(Math.cos(an), Math.sin(an));
+      this.stormT = 0;
+      this.stormWarned = false;
+    }
+  }
+
+  /** Meteoros caem na cratera (e às vezes perto de você): o círculo vermelho avisa onde. */
+  private updateMeteors(dt: number): void {
+    if (!this.meteors.length || !this.hazardField) return;
+    const a = this.cur;
+    const FALL = 1.7;
+    this.meteorCd -= dt;
+    const [fx, fz] = this.tileCenter(a, ...this.hazardField);
+    const inField = Math.hypot(this.pos.x - fx, this.pos.z - fz) < 9;
+    if (this.meteorCd <= 0) {
+      const free = this.meteors.find((m) => m.t < 0);
+      if (free) {
+        let x = 0;
+        let z = 0;
+        for (let k = 0; k < 20; k++) {
+          const nearPlayer = inField && Math.random() < 0.4;
+          const ang = Math.random() * Math.PI * 2;
+          const d = nearPlayer ? Math.random() * 1.6 : Math.random() * 6.5;
+          x = (nearPlayer ? this.pos.x : fx) + Math.cos(ang) * d;
+          z = (nearPlayer ? this.pos.z : fz) + Math.sin(ang) * d;
+          const [c, r] = this.tileOf(a, x, z);
+          if (this.walkable(a, c, r)) break;
+        }
+        free.x = x;
+        free.z = z;
+        free.t = 0;
+        free.sx = (Math.random() - 0.5) * 14;
+        free.sz = (Math.random() - 0.5) * 14;
+        free.ring.position.set(x, this.hAt(a, ...this.tileOf(a, x, z)) + 0.03, z);
+        free.ring.visible = true;
+        free.rock.visible = true;
+      }
+      this.meteorCd = inField ? 0.55 + Math.random() * 0.5 : 0.9 + Math.random() * 0.8;
+    }
+    if (this.impactLight) this.impactLight.intensity = Math.max(0, this.impactLight.intensity - dt * 30);
+    for (const m of this.meteors) {
+      if (m.t < 0) continue;
+      m.t += dt;
+      const k = Math.min(1, m.t / FALL);
+      m.ringMat.opacity = 0.25 + 0.5 * k + Math.sin(m.t * 18) * 0.15 * k;
+      m.ring.scale.setScalar(1.25 - k * 0.25);
+      const gy = m.ring.position.y;
+      m.rock.position.set(m.x + m.sx * (1 - k), gy + 22 * (1 - k) * (1 - k) + 0.2, m.z + m.sz * (1 - k));
+      m.rock.rotation.x += dt * 6;
+      if (k >= 1) {
+        m.t = -1;
+        m.ring.visible = false;
+        m.rock.visible = false;
+        if (this.impactLight) {
+          this.impactLight.position.set(m.x, gy + 1, m.z);
+          this.impactLight.intensity = 14;
+        }
+        if (Math.hypot(this.pos.x - m.x, this.pos.z - m.z) < 1.1 && this.invuln <= 0) {
+          this.invuln = 0.8;
+          this.hurt(18, 'Um meteoro caiu em cima de você!');
+        }
+      }
+    }
+  }
+
+  /** Casulos incham quando você chega perto e estouram logo depois; voltam a crescer com o tempo. */
+  private updatePods(dt: number): void {
+    for (const p of this.pods) {
+      p.t += dt;
+      const d = Math.hypot(this.pos.x - p.x, this.pos.z - p.z);
+      const cm = p.cloud.material as THREE.SpriteMaterial;
+      if (p.cloud.visible) {
+        cm.opacity = Math.max(0, cm.opacity - dt * 1.2);
+        p.cloud.scale.setScalar(p.cloud.scale.x + dt * 3);
+        if (cm.opacity <= 0) p.cloud.visible = false;
+      }
+      if (p.state === 'idle') {
+        const s = 1 + Math.sin(p.t * 2.2) * 0.05;
+        p.g.scale.setScalar(Math.min(1, p.g.scale.x + dt) * s);
+        p.mat.emissiveIntensity = 0.5 + Math.sin(p.t * 2.2) * 0.2;
+        if (d < 1.25) {
+          p.state = 'swell';
+          p.t = 0;
+        }
+      } else if (p.state === 'swell') {
+        const k = Math.min(1, p.t / 0.9);
+        p.g.scale.setScalar(1 + k * 0.6 + Math.sin(p.t * 40) * 0.04 * k);
+        p.mat.emissiveIntensity = 0.6 + k * 2.4;
+        if (k >= 1) {
+          p.state = 'gone';
+          p.t = 0;
+          p.g.visible = false;
+          p.cloud.visible = true;
+          p.cloud.scale.setScalar(1.2);
+          cm.opacity = 0.85;
+          if (d < 1.7 && this.invuln <= 0) {
+            this.invuln = 0.8;
+            this.hurt(20, 'Um casulo de esporos estourou perto de você!');
+          }
+        }
+      } else if (p.t > 10 && d > 2.5) {
+        p.state = 'idle';
+        p.t = 0;
+        p.g.visible = true;
+        p.g.scale.setScalar(0.05);
+      }
+    }
+  }
+
+  /** Tempestade de poeira: escurece, empurra e desgasta o traje de quem não está abrigado. */
+  private updateStorm(dt: number): void {
+    if (!this.dust) return;
+    const CALM = 10;
+    const WARN = 2.2;
+    const BLOW = 4.5;
+    this.stormT = (this.stormT + dt) % (CALM + WARN + BLOW);
+    const t = this.stormT;
+    const warn = t > CALM && t <= CALM + WARN;
+    const blow = t > CALM + WARN;
+    const k = blow ? 1 : warn ? (t - CALM) / WARN : 0;
+    if (warn && !this.stormWarned) {
+      this.stormWarned = true;
+      this.hooks.notify('≈ Tempestade chegando! Fique colado a uma rocha até o vento passar.', 'bad');
+    }
+    if (!warn && !blow) this.stormWarned = false;
+    // partículas de poeira acompanham o astronauta e correm com o vento
+    const dm = this.dust.material as THREE.PointsMaterial;
+    dm.opacity = k * 0.75;
+    this.dust.visible = k > 0.01;
+    if (this.dust.visible) {
+      const arr = this.dust.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const sp = (4 + k * 14) * dt;
+      for (let i = 0; i < arr.count; i++) {
+        let x = arr.getX(i) + this.stormDir.x * sp;
+        let z = arr.getZ(i) + this.stormDir.y * sp;
+        if (x > 15) x -= 30; else if (x < -15) x += 30;
+        if (z > 15) z -= 30; else if (z < -15) z += 30;
+        arr.setXYZ(i, x, arr.getY(i), z);
+      }
+      arr.needsUpdate = true;
+      this.dust.position.set(this.pos.x, this.playerY, this.pos.z);
+    }
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog && this.baseFog) {
+      fog.near = THREE.MathUtils.lerp(this.baseFog.near, 1.5, k);
+      fog.far = THREE.MathUtils.lerp(this.baseFog.far, 11, k);
+    }
+    if (!blow) return;
+    // abrigo: alguma rocha (ou paredão mais alto) colada no seu tile
+    const a = this.cur;
+    const [pc, pr] = this.tileOf(a, this.pos.x, this.pos.z);
+    const h0 = this.hAt(a, pc, pr);
+    let shelter = false;
+    for (let dr = -1; dr <= 1 && !shelter; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const ch = a.grid[pr + dr]?.[pc + dc];
+        if (ch === '#' || ch === 'P' || this.hAt(a, pc + dc, pr + dr) > h0 + 0.5) { shelter = true; break; }
+      }
+    }
+    if (shelter) return;
+    this.hurt(9 * dt);
+    const nx = this.pos.x + this.stormDir.x * 0.9 * dt;
+    const nz = this.pos.z + this.stormDir.y * 0.9 * dt;
+    if (!this.blocked(nx, nz)) this.pos.set(nx, 0, nz);
   }
 
   private addGeyser(g: THREE.Group, x: number, z: number, c: number, r: number, phase: number): void {
@@ -1719,10 +2242,15 @@ export class ShipView {
     const col = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.4, 1, 12, 1, true), colMat);
     col.position.set(x, 0.5, z);
     col.visible = false;
-    const light = new THREE.PointLight(lava ? 0xff6a20 : 0xbfe6ff, 0, 5);
-    light.position.set(x, 1.2, z);
-    g.add(crater, vent, col, light);
-    this.geysers.push({ c, r, x, z, phase, col, vent: vent.material as THREE.MeshStandardMaterial, light });
+    if (!this.geyserLights.length) {
+      for (let i = 0; i < 2; i++) {
+        const l = new THREE.PointLight(lava ? 0xff6a20 : 0xbfe6ff, 0, 5);
+        g.add(l);
+        this.geyserLights.push(l);
+      }
+    }
+    g.add(crater, vent, col);
+    this.geysers.push({ c, r, x, z, phase, col, vent: vent.material as THREE.MeshStandardMaterial, glowI: 0 });
   }
 
   sync(s: ShipSync): void {
@@ -1763,8 +2291,71 @@ export class ShipView {
     this.sun.visible = !!s.starColor && !s.blackHole;
     this.hole.visible = s.blackHole;
     this.sunLight.color.copy(color).lerp(new THREE.Color(0xffffff), 0.5);
-    this.sunLight.intensity = s.starColor ? 2.6 : 0.9;
+    this.sunLight.intensity = s.starColor ? 2.0 : 0.8;
     this.surfSun?.color.copy(this.sunLight.color);
+    const key = `${s.systemKey}:${s.planets.length}`;
+    if (key !== this.planetKey) {
+      this.planetKey = key;
+      this.buildPlanets(s.planets);
+    }
+  }
+
+  /** Planetas low-poly do sistema, pendurados no céu longe da nave. */
+  private buildPlanets(list: DistantPlanet[]): void {
+    for (const o of [...this.planets.children]) {
+      this.planets.remove(o);
+      o.traverse((m) => {
+        const mesh = m as THREE.Mesh;
+        mesh.geometry?.dispose();
+        (mesh.material as THREE.Material | undefined)?.dispose();
+      });
+    }
+    if (!list.length) return;
+    const sunAz = Math.atan2(this.sunDir.x, this.sunDir.z);
+    const n = list.length;
+    const tmp = new THREE.Color();
+    list.forEach((p, i) => {
+      const c1 = new THREE.Color(p.c1);
+      const c2 = new THREE.Color(p.c2);
+      const r = 10 + p.size * (p.gas ? 2.8 : 2.4);
+      const geo = new THREE.IcosahedronGeometry(r, p.gas ? 3 : 2).toNonIndexed();
+      // cor por face: faixas nos gasosos, manchas facetadas nos rochosos
+      const pos = geo.getAttribute('position');
+      const cols = new Float32Array(pos.count * 3);
+      const seed = i * 13.7 + p.size;
+      for (let f = 0; f < pos.count; f += 3) {
+        const cx = (pos.getX(f) + pos.getX(f + 1) + pos.getX(f + 2)) / (3 * r);
+        const cy = (pos.getY(f) + pos.getY(f + 1) + pos.getY(f + 2)) / (3 * r);
+        const cz = (pos.getZ(f) + pos.getZ(f + 1) + pos.getZ(f + 2)) / (3 * r);
+        const k = p.gas
+          ? 0.5 + 0.5 * Math.sin(cy * 9 + Math.sin(cx * 3 + seed) * 0.8)
+          : 0.5 + 0.5 * Math.sin(cx * 4.1 + seed) * Math.cos(cz * 3.7 - seed) * Math.sin(cy * 3.3 + seed * 0.5);
+        tmp.copy(c1).lerp(c2, Math.round(k * 4) / 4 * 0.85);
+        // luz do sol embutida por face (facetado, sem luz extra na cena)
+        const len = Math.hypot(cx, cy, cz) || 1;
+        const lit = Math.max(0, (cx * this.sunDir.x + cy * this.sunDir.y + cz * this.sunDir.z) / len);
+        tmp.multiplyScalar(0.12 + 0.95 * Math.pow(lit, 0.8));
+        for (let v = 0; v < 3; v++) cols.set([tmp.r, tmp.g, tmp.b], (f + v) * 3);
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      const body = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
+      const holder = new THREE.Group();
+      holder.add(body);
+      if (p.rings) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(r * 1.35, r * 2.1, 40, 1), new THREE.MeshBasicMaterial({ color: tmp.copy(c1).lerp(new THREE.Color(0xe6d2aa), 0.5), transparent: true, opacity: 0.55, side: THREE.DoubleSide, fog: false, depthWrite: false }));
+        ring.rotation.x = Math.PI / 2 - 0.35;
+        holder.add(ring);
+      }
+      // espalha pelo céu, longe da direção do sol
+      const az = sunAz + Math.PI * 0.35 + (i + 0.5) * ((Math.PI * 1.3) / n);
+      const d = 520 - (i % 3) * 60;
+      const at = (el: number) => new THREE.Vector3(Math.sin(az) * Math.cos(el) * d, Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d);
+      // no espaço também há planetas "abaixo" do casco (visíveis com a câmera de cima)
+      holder.userData.out = at(i % 2 ? -0.35 - ((i * 0.29) % 1) * 0.35 : 0.05 + ((i * 0.37) % 1) * 0.25);
+      holder.userData.surf = at(0.08 + ((i * 0.37) % 1) * 0.3);
+      holder.position.copy(this.area === 'surf' ? holder.userData.surf : holder.userData.out);
+      this.planets.add(holder);
+    });
   }
 
   /** Buraco negro giratório no céu: horizonte escuro, disco de acreção e anel de luz curvada. */
@@ -1931,6 +2522,12 @@ export class ShipView {
     const h = this.el.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    if (this.composer && this.bloom) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+      // bloom em meia resolução: bonito e barato
+      this.bloom.resolution.set(w / 2, h / 2);
+    }
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 62 : 50;
     this.camera.updateProjectionMatrix();
@@ -1957,7 +2554,18 @@ export class ShipView {
       this.scene.background = c;
       this.scene.fog = surf ? (dark > 0.3 ? new THREE.Fog(c, 7 + (1 - dark) * 18, 22 + (1 - dark) * 70) : new THREE.Fog(c, 40, 110)) : null;
     }
+    const f = this.scene.fog as THREE.Fog | null;
+    this.baseFog = f ? { near: f.near, far: f.far } : null;
     this.stars.visible = !sky;
+    this.nebula.visible = !sky;
+    // planetas do sistema: no casco externo e em mundos sem atmosfera
+    this.planets.visible = this.area === 'out' || (this.area === 'surf' && !sky);
+    for (const pl of this.planets.children) {
+      const v = pl.userData[this.area === 'surf' ? 'surf' : 'out'] as THREE.Vector3 | undefined;
+      if (v) pl.position.copy(v);
+    }
+    this.player.setRealShadow(HQ && this.area !== 'in');
+    this.scene.environmentIntensity = this.area === 'surf' ? 0.25 * (1 - dark * 0.8) : this.area === 'out' ? 0.45 : 0.35;
     this.headlamp.visible = !!surf && dark > 0.3;
     this.zoneEl.textContent = this.zoneName();
   }
@@ -2066,7 +2674,7 @@ export class ShipView {
       gy.col.scale.set(erupt ? 1 : 0.6, hgt, erupt ? 1 : 0.6);
       gy.col.position.y = hgt / 2;
       gy.vent.emissiveIntensity = erupt ? 2.5 : warn ? 1.2 + Math.random() * 0.6 : 0.4;
-      gy.light.intensity = erupt ? 6 : warn ? 1.2 : 0;
+      gy.glowI = erupt ? 6 : warn ? 1.2 : 0;
       if (erupt && gy.c === pc && gy.r === pr && this.invuln <= 0) {
         this.invuln = 1.2;
         this.hurt(22, 'Um gêiser explodiu debaixo de você!');
@@ -2080,6 +2688,16 @@ export class ShipView {
           if (!this.blocked(nx, nz)) this.pos.set(nx, 0, nz);
         }
       }
+    }
+    if (this.geyserLights.length) {
+      // as luzes vão para os gêiseres ativos mais próximos do astronauta
+      const lit = this.geysers.filter((gy) => gy.glowI > 0)
+        .sort((p, q) => Math.hypot(p.x - this.pos.x, p.z - this.pos.z) - Math.hypot(q.x - this.pos.x, q.z - this.pos.z));
+      this.geyserLights.forEach((l, i) => {
+        const gy = lit[i];
+        l.intensity = gy ? gy.glowI : 0;
+        if (gy) l.position.set(gy.x, 1.2, gy.z);
+      });
     }
     // perto do módulo de pouso o traje recarrega; longe dele, frio/calor extremo desgasta
     const lander = this.stations.find((st) => st.id === 'liftoff');
@@ -2095,6 +2713,9 @@ export class ShipView {
         this.hooks.notify(hot ? '℃ O calor está sobrecarregando a refrigeração do traje.' : '❄︎ O frio está vencendo os aquecedores do traje.', 'bad');
       }
     }
+    this.updateMeteors(dt);
+    this.updatePods(dt);
+    this.updateStorm(dt);
     this.updateAliens(dt);
     if (this.suitHP <= 0 && !this.breaching) {
       this.breaching = true;
@@ -2149,46 +2770,159 @@ export class ShipView {
   }
 
   private buildAlien(group: THREE.Group, pos: THREE.Vector3, y: number, wps: THREE.Vector3[], phase: number): Alien {
+    const kind: AlienSpecies = this.surface?.species ?? 'aranha';
+    const spec = ALIEN_SPEC[kind];
     const g = new THREE.Group();
-    const skin = mat(0x2a1838, { roughness: 0.45, metalness: 0.2, emissive: 0x1a0828, emissiveIntensity: 0.4 });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), skin);
-    body.scale.set(1, 0.6, 1.45);
-    body.position.y = 0.6;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10), skin);
-    head.position.set(0, 0.72, 0.62);
-    const eyeMat = glow(0xff3a5a, 2.6);
-    for (const [ex, ey] of [[-0.1, 0.8], [0.1, 0.8], [0, 0.9]]) {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), eyeMat);
-      e.position.set(ex, ey, 0.84);
-      g.add(e);
-    }
-    // faixas bioluminescentes nas costas
-    for (let i = 0; i < 3; i++) {
-      const s = box(0.5, 0.03, 0.06, glow(0x7a5aff, 1.6), 0, 0.86 - i * 0.02, 0.3 - i * 0.3);
-      g.add(s);
-    }
     const legs: THREE.Object3D[] = [];
-    const legMat = mat(0x1a0f24, { roughness: 0.6 });
-    for (let i = 0; i < 6; i++) {
-      const side = i < 3 ? -1 : 1;
-      const zz = ((i % 3) - 1) * 0.42;
-      const pivot = new THREE.Group();
-      pivot.position.set(side * 0.35, 0.6, zz);
-      const upper = cyl(0.04, 0.035, 0.6, legMat, side * 0.25, 0.05, 0, 6);
-      upper.rotation.z = side * -1.1;
-      const lower = cyl(0.035, 0.02, 0.7, legMat, side * 0.5, -0.3, 0, 6);
-      lower.rotation.z = side * 0.25;
-      pivot.add(upper, lower);
-      legs.push(pivot);
-      g.add(pivot);
+    let lightCol = 0x7a5aff;
+    const eyes = (color: number, pts: [number, number, number][], r = 0.045) => {
+      const em = glow(color, 2.6);
+      for (const [ex, ey, ez] of pts) {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), em);
+        e.position.set(ex, ey, ez);
+        g.add(e);
+      }
+    };
+    switch (kind) {
+      case 'serpente': {
+        // corpo segmentado e baixo, cabeça com crista: rápida e de visão estreita
+        const skin = mat(0x1f5a52, { flatShading: true, roughness: 0.4, emissive: 0x08261f, emissiveIntensity: 0.5 });
+        const belly = mat(0xd8c070, { flatShading: true });
+        for (let i = 0; i < 6; i++) {
+          const s = 0.3 - i * 0.035;
+          const seg = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 0), i % 2 ? skin : belly);
+          seg.position.set(0, 0.3, 0.45 - i * 0.32);
+          seg.scale.set(1, 0.75, 1.2);
+          g.add(seg);
+          legs.push(seg);
+        }
+        const head = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.6, 5), skin);
+        head.rotation.x = Math.PI / 2;
+        head.position.set(0, 0.36, 0.85);
+        const crest = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.45, 4), glow(0x5affd0, 1.4));
+        crest.position.set(0, 0.62, 0.6);
+        crest.rotation.x = -0.6;
+        g.add(head, crest);
+        eyes(0xffe14a, [[-0.1, 0.45, 0.95], [0.1, 0.45, 0.95]]);
+        lightCol = 0x5affd0;
+        break;
+      }
+      case 'medusa': {
+        // flutua: sino translúcido e tentáculos; enxerga quase em volta toda
+        const bell = new THREE.Mesh(new THREE.SphereGeometry(0.55, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2),
+          new THREE.MeshStandardMaterial({ color: 0xc05aff, emissive: 0x6a1a9a, emissiveIntensity: 0.9, transparent: true, opacity: 0.8, flatShading: true, roughness: 0.3 }));
+        bell.position.y = 1.1;
+        const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), glow(0xff7af0, 2));
+        core.position.y = 1.15;
+        g.add(bell, core);
+        const tm = mat(0xe08aff, { emissive: 0x5a1a7a, emissiveIntensity: 0.6, flatShading: true });
+        for (let i = 0; i < 6; i++) {
+          const a2 = (i / 6) * Math.PI * 2;
+          const pivot = new THREE.Group();
+          pivot.position.set(Math.cos(a2) * 0.35, 1.1, Math.sin(a2) * 0.35);
+          pivot.add(cyl(0.035, 0.01, 0.85, tm, 0, -0.42, 0, 4));
+          g.add(pivot);
+          legs.push(pivot);
+        }
+        eyes(0xfff27a, [[-0.14, 1.2, 0.42], [0.14, 1.2, 0.42]], 0.05);
+        lightCol = 0xd05aff;
+        break;
+      }
+      case 'golem': {
+        // blocos de gelo empilhados: lento, mas bate forte
+        const ice = mat(0xa8d8f0, { flatShading: true, roughness: 0.2, metalness: 0.1, emissive: 0x1a4a7a, emissiveIntensity: 0.4 });
+        const dark = mat(0x5a7a9a, { flatShading: true, roughness: 0.5 });
+        const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5, 0), ice);
+        torso.position.y = 1.0;
+        torso.scale.set(1.1, 1, 0.8);
+        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.25, 0), dark);
+        head.position.set(0, 1.55, 0.1);
+        const spikes = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.5, 4), glow(0x7ad8ff, 1.2));
+        spikes.position.set(0, 1.5, -0.3);
+        spikes.rotation.x = -0.7;
+        g.add(torso, head, spikes);
+        for (const side of [-1, 1]) {
+          const arm = new THREE.Group();
+          arm.position.set(side * 0.62, 1.2, 0);
+          const fist = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), ice);
+          fist.position.y = -0.55;
+          arm.add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.6, 0.18), dark).translateY(-0.25), fist);
+          g.add(arm);
+          legs.push(arm);
+        }
+        for (const side of [-1, 1]) {
+          const leg = new THREE.Group();
+          leg.position.set(side * 0.25, 0.55, 0);
+          leg.add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 0.26), dark).translateY(-0.28));
+          g.add(leg);
+          legs.push(leg);
+        }
+        eyes(0x5af0ff, [[-0.09, 1.58, 0.32], [0.09, 1.58, 0.32]]);
+        lightCol = 0x5ab8ff;
+        break;
+      }
+      case 'salamandra': {
+        // quadrúpede de rocha com rachaduras incandescentes
+        const rock = mat(0x2a1a14, { flatShading: true, roughness: 0.7, emissive: 0x3a0a00, emissiveIntensity: 0.5 });
+        const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4, 0), rock);
+        body.scale.set(0.9, 0.55, 1.7);
+        body.position.y = 0.45;
+        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), rock);
+        head.position.set(0, 0.5, 0.75);
+        head.scale.set(1, 0.7, 1.3);
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.9, 5), rock);
+        tail.rotation.x = -Math.PI / 2;
+        tail.position.set(0, 0.42, -0.95);
+        g.add(body, head, tail);
+        for (let i = 0; i < 4; i++) g.add(box(0.06, 0.02, 0.35, glow(0xff6a20, 2), 0, 0.68, 0.35 - i * 0.25));
+        const legMat = mat(0x1a100c, { flatShading: true });
+        for (let i = 0; i < 4; i++) {
+          const side = i < 2 ? -1 : 1;
+          const pivot = new THREE.Group();
+          pivot.position.set(side * 0.3, 0.42, i % 2 ? -0.35 : 0.35);
+          const l = cyl(0.06, 0.04, 0.45, legMat, side * 0.12, -0.18, 0, 5);
+          l.rotation.z = side * -0.6;
+          pivot.add(l);
+          g.add(pivot);
+          legs.push(pivot);
+        }
+        eyes(0xffd23a, [[-0.09, 0.56, 0.95], [0.09, 0.56, 0.95]]);
+        lightCol = 0xff6a20;
+        break;
+      }
+      default: {
+        const skin = mat(0x2a1838, { roughness: 0.45, metalness: 0.2, emissive: 0x1a0828, emissiveIntensity: 0.4 });
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), skin);
+        body.scale.set(1, 0.6, 1.45);
+        body.position.y = 0.6;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 10), skin);
+        head.position.set(0, 0.72, 0.62);
+        eyes(0xff3a5a, [[-0.1, 0.8, 0.84], [0.1, 0.8, 0.84], [0, 0.9, 0.84]]);
+        // faixas bioluminescentes nas costas
+        for (let i = 0; i < 3; i++) g.add(box(0.5, 0.03, 0.06, glow(0x7a5aff, 1.6), 0, 0.86 - i * 0.02, 0.3 - i * 0.3));
+        const legMat = mat(0x1a0f24, { roughness: 0.6 });
+        for (let i = 0; i < 6; i++) {
+          const side = i < 3 ? -1 : 1;
+          const zz = ((i % 3) - 1) * 0.42;
+          const pivot = new THREE.Group();
+          pivot.position.set(side * 0.35, 0.6, zz);
+          const upper = cyl(0.04, 0.035, 0.6, legMat, side * 0.25, 0.05, 0, 6);
+          upper.rotation.z = side * -1.1;
+          const lower = cyl(0.035, 0.02, 0.7, legMat, side * 0.5, -0.3, 0, 6);
+          lower.rotation.z = side * 0.25;
+          pivot.add(upper, lower);
+          legs.push(pivot);
+          g.add(pivot);
+        }
+        g.add(body, head);
+      }
     }
-    g.add(body, head);
     g.position.copy(pos);
     g.position.y = y;
     // cone de visão desenhado no chão
     const coneMat = new THREE.MeshBasicMaterial({ color: 0xffd23a, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     // o setor fica deitado no chão (filho) e o pivô gira com o alienígena
-    const sector = new THREE.Mesh(new THREE.CircleGeometry(ALIEN_SIGHT, 24, -Math.PI / 2 - ALIEN_FOV, ALIEN_FOV * 2), coneMat);
+    const sector = new THREE.Mesh(new THREE.CircleGeometry(spec.sight, 24, -Math.PI / 2 - spec.fov, spec.fov * 2), coneMat);
     sector.rotation.x = -Math.PI / 2;
     const cone = new THREE.Group();
     cone.add(sector);
@@ -2196,12 +2930,12 @@ export class ShipView {
     const mark = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.4, 4), markMat);
     mark.rotation.x = Math.PI;
     mark.visible = false;
-    const light = new THREE.PointLight(0x7a5aff, 1.2, 4);
+    const light = new THREE.PointLight(lightCol, 1.2, 4);
     light.position.y = 1;
     g.add(light);
     group.add(g, cone, mark);
     return {
-      g, legs, pos: pos.clone(), y, heading: phase, state: 'patrol', home: pos.clone(), wps, wp: 0, sus: 0, lost: 0,
+      kind, spec, g, legs, pos: pos.clone(), y, heading: phase, state: 'patrol', home: pos.clone(), wps, wp: 0, sus: 0, lost: 0,
       lastSeen: pos.clone(), cd: 0, wait: 0, phase, cone, coneMat, mark, markMat,
       path: [], pathKey: -1, pathT: 0, stuckT: 0,
     };
@@ -2351,12 +3085,12 @@ export class ShipView {
     const dx = this.pos.x - al.pos.x;
     const dz = this.pos.z - al.pos.z;
     const d = Math.hypot(dx, dz);
-    if (d > ALIEN_SIGHT) return false;
+    if (d > al.spec.sight) return false;
     // perto do módulo de pouso você está protegido
     const lander = this.stations.find((s) => s.id === 'liftoff');
     if (lander && Math.hypot(lander.center.x - this.pos.x, lander.center.z - this.pos.z) < 2.6) return false;
     const ang = Math.atan2(dx, dz) - al.heading;
-    if (d > 1.4 && Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang))) > ALIEN_FOV) return false;
+    if (d > 1.4 && Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang))) > al.spec.fov) return false;
     // linha de visão: rochas, o módulo e penhascos bloqueiam
     const [pc, pr] = this.tileOf(a, this.pos.x, this.pos.z);
     const [ac, ar] = this.tileOf(a, al.pos.x, al.pos.z);
@@ -2379,7 +3113,7 @@ export class ShipView {
       const spot = () => {
         al.state = 'chase';
         al.lost = 0;
-        this.hooks.notify('◬ Um alienígena te viu! Corra (Shift) e se esconda atrás das rochas.', 'bad');
+        this.hooks.notify(`◬ ${al.spec.name} te viu! Corra (Shift) e se esconda atrás das rochas.`, 'bad');
       };
       switch (al.state) {
         case 'patrol': {
@@ -2388,7 +3122,7 @@ export class ShipView {
             al.heading += dt * 0.9; // olha em volta
           } else {
             const w = al.wps[al.wp];
-            if (this.alienMove(al, w.x, w.z, 1.1, dt)) {
+            if (this.alienMove(al, w.x, w.z, 1.1 * al.spec.speed, dt)) {
               al.wp = (al.wp + 1) % al.wps.length;
               al.wait = 0.8 + Math.random() * 1.2;
             }
@@ -2409,7 +3143,7 @@ export class ShipView {
         }
         case 'chase': {
           al.lost = seen ? 0 : al.lost + dt;
-          const stuck = this.alienMove(al, al.lastSeen.x, al.lastSeen.z, 3.1, dt);
+          const stuck = this.alienMove(al, al.lastSeen.x, al.lastSeen.z, 3.1 * al.spec.speed, dt);
           if (al.lost > 2.2 || (stuck && !seen) || al.pos.distanceTo(al.home) > 15) {
             al.state = 'search';
             al.wait = 2.5;
@@ -2417,7 +3151,7 @@ export class ShipView {
           }
           if (d < 0.95 && al.cd <= 0) {
             al.cd = 1.3;
-            this.hurt(20, '◬ O alienígena te atacou!');
+            this.hurt(al.spec.dmg, `◬ ${al.spec.name} te atacou!`);
             const kx = (this.pos.x - al.pos.x) / (d || 1);
             const kz = (this.pos.z - al.pos.z) / (d || 1);
             for (let i = 0; i < 5; i++) {
@@ -2429,7 +3163,7 @@ export class ShipView {
           break;
         }
         case 'search': {
-          const arrived = this.alienMove(al, al.lastSeen.x, al.lastSeen.z, 1.6, dt);
+          const arrived = this.alienMove(al, al.lastSeen.x, al.lastSeen.z, 1.6 * al.spec.speed, dt);
           if (arrived) {
             al.wait -= dt;
             al.heading += dt * 2;
@@ -2458,7 +3192,17 @@ export class ShipView {
     al.y += (this.hAt(a, c, r) - al.y) * Math.min(1, dt * 10);
     al.g.position.set(al.pos.x, al.y + Math.sin(this.time * 3 + al.phase) * 0.03, al.pos.z);
     al.g.rotation.y = al.heading;
-    al.legs.forEach((l, i) => { l.rotation.x = Math.sin(al.phase + i * 1.7) * 0.35; });
+    if (al.kind === 'serpente') {
+      // ondula de um lado para o outro
+      al.legs.forEach((l, i) => { l.position.x = Math.sin(al.phase * 1.5 - i * 0.9) * 0.14; });
+    } else if (al.kind === 'medusa') {
+      al.g.position.y += 0.25 + Math.sin(this.time * 1.6 + al.phase) * 0.12;
+      al.legs.forEach((l, i) => { l.rotation.x = Math.sin(this.time * 2.4 + i) * 0.3; l.rotation.z = Math.cos(this.time * 2 + i) * 0.2; });
+    } else if (al.kind === 'golem') {
+      al.legs.forEach((l, i) => { l.rotation.x = Math.sin(al.phase * 0.8 + i * Math.PI) * 0.4; });
+    } else {
+      al.legs.forEach((l, i) => { l.rotation.x = Math.sin(al.phase + i * 1.7) * 0.35; });
+    }
     al.cone.position.set(al.pos.x, al.y + 0.04, al.pos.z);
     al.cone.rotation.y = al.heading;
     const color = al.state === 'chase' ? 0xff3a3a : al.state === 'patrol' ? 0xffd23a : 0xff9a2a;
@@ -2578,7 +3322,16 @@ export class ShipView {
     );
     this.camera.lookAt(target);
     this.stars.position.copy(this.camera.position);
-    this.sun.position.copy(this.camera.position).add(new THREE.Vector3(-0.55, 0.42, -0.72).multiplyScalar(700));
+    this.nebula.position.copy(this.camera.position);
+    if (this.planets.visible) {
+      this.planets.position.copy(this.camera.position);
+    }
+    if (this.area === 'surf' && this.surfSun?.castShadow) {
+      // a sombra acompanha o astronauta (mapa pequeno, sempre nítido)
+      this.surfSun.target.position.set(this.pos.x, 0, this.pos.z);
+      this.surfSun.position.set(this.pos.x - 20, 30, this.pos.z - 14);
+    }
+    this.sun.position.copy(this.camera.position).addScaledVector(this.sunDir, 700);
     if (this.hole.visible) {
       this.hole.position.copy(this.camera.position).add(new THREE.Vector3(-0.42, 0.2, -0.88).normalize().multiplyScalar(620));
       this.hole.lookAt(this.camera.position);
@@ -2626,7 +3379,8 @@ export class ShipView {
     }
     this.nearest = blocked && !this.work ? this.nearest : this.findNearest();
     this.zoneEl.textContent = this.zoneName();
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
     this.updateOverlay();
   }
 

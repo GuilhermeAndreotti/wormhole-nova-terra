@@ -27,6 +27,8 @@ export class SystemView {
   private bgStars: { x: number; y: number; a: number; s: number }[] = [];
   private beltDots: { a: number; r: number; s: number }[] = [];
   private lastSys: StarSystem | null = null;
+  /** Superfície pré-desenhada de cada planeta (gerada uma vez, reaproveitada a cada quadro). */
+  private surfaces = new Map<string, HTMLCanvasElement>();
   private time = 0;
 
   constructor(canvas: HTMLCanvasElement, game: Game) {
@@ -316,7 +318,6 @@ export class SystemView {
 
   private drawPlanet(p: Planet, x: number, y: number, sx: number, sy: number): void {
     const ctx = this.ctx;
-    const k = planetLook(p);
     const r = p.size;
     const ang = Math.atan2(sy - y, sx - x);
     if (p.rings) {
@@ -326,26 +327,23 @@ export class SystemView {
       ctx.ellipse(x, y, r * 1.9, r * 0.55, -0.35, Math.PI, Math.PI * 2);
       ctx.stroke();
     }
-    const lx = x + Math.cos(ang) * r * 0.5;
-    const ly = y + Math.sin(ang) * r * 0.5;
-    const g = this.ctx.createRadialGradient(lx, ly, r * 0.1, x, y, r * 1.1);
-    g.addColorStop(0, k.c1);
-    g.addColorStop(0.75, k.c2);
-    g.addColorStop(1, '#05060c');
-    ctx.fillStyle = g;
+    // superfície facetada (cache) + sombra do lado oposto à estrela
+    const surf = this.planetSurface(p, r);
+    ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    if (p.gas) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.globalAlpha = 0.18;
-      ctx.fillStyle = k.c2;
-      for (let i = -2; i <= 2; i++) ctx.fillRect(x - r, y + i * r * 0.38 - 1.5, r * 2, 3);
-      ctx.restore();
-    }
+    ctx.clip();
+    ctx.drawImage(surf, x - r, y - r, r * 2, r * 2);
+    const lx = x + Math.cos(ang) * r * 0.55;
+    const ly = y + Math.sin(ang) * r * 0.55;
+    const g = ctx.createRadialGradient(lx, ly, r * 0.15, x - Math.cos(ang) * r * 0.2, y - Math.sin(ang) * r * 0.2, r * 1.25);
+    g.addColorStop(0, 'rgba(255,255,255,0.12)');
+    g.addColorStop(0.45, 'rgba(0,0,0,0)');
+    g.addColorStop(0.8, 'rgba(3,4,12,0.62)');
+    g.addColorStop(1, 'rgba(3,4,12,0.92)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.restore();
     if (p.special === 'eden' || p.kind === 'terrestre' || p.kind === 'oceanico') {
       ctx.strokeStyle = 'rgba(150,210,255,0.35)';
       ctx.lineWidth = 1.5;
@@ -360,6 +358,115 @@ export class SystemView {
       ctx.ellipse(x, y, r * 1.9, r * 0.55, -0.35, 0, Math.PI);
       ctx.stroke();
     }
+  }
+
+  /** Desenha a superfície do planeta uma vez: faixas, continentes, crateras ou rachaduras em facetas low-poly. */
+  private planetSurface(p: Planet, r: number): HTMLCanvasElement {
+    const key = `${p.seed}:${p.kind}:${Math.round(r)}`;
+    const hit = this.surfaces.get(key);
+    if (hit) return hit;
+    const k = planetLook(p);
+    const S = Math.max(16, Math.ceil(r * 2 * this.dpr * 1.5));
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d')!;
+    const rng = new RNG(p.seed % 2147483647 || 7);
+    const mix = (t: number) => lerpHex(k.c1, k.c2, t);
+    g.fillStyle = mix(0.35);
+    g.fillRect(0, 0, S, S);
+    // facetas: grade triangular com tons levemente diferentes (visual low-poly)
+    const cells = p.gas ? 6 : 7;
+    const step = S / cells;
+    const jit = (i: number, j: number): [number, number] => {
+      const h = Math.sin(i * 12.9898 + j * 78.233 + p.seed) * 43758.5453;
+      const f = h - Math.floor(h);
+      return [i * step + (f - 0.5) * step * 0.6, j * step + (((f * 7) % 1) - 0.5) * step * 0.6];
+    };
+    for (let j = -1; j <= cells; j++) {
+      for (let i = -1; i <= cells; i++) {
+        const a = jit(i, j), b = jit(i + 1, j), cc = jit(i, j + 1), d = jit(i + 1, j + 1);
+        for (const tri of [[a, b, cc], [b, d, cc]]) {
+          const cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3 / S;
+          let t: number;
+          if (p.gas) t = 0.5 + 0.5 * Math.sin(cy * 22 + Math.sin(i * 0.7) * 0.6 + (p.seed % 7));
+          else t = 0.25 + rng.next() * 0.35;
+          g.fillStyle = mix(Math.round(t * 5) / 5);
+          g.beginPath();
+          g.moveTo(...tri[0]);
+          g.lineTo(...tri[1]);
+          g.lineTo(...tri[2]);
+          g.closePath();
+          g.fill();
+        }
+      }
+    }
+    const blob = (cx: number, cy: number, rad: number, color: string, sides = 7) => {
+      g.fillStyle = color;
+      g.beginPath();
+      for (let i = 0; i < sides; i++) {
+        const a = (i / sides) * Math.PI * 2;
+        const rr = rad * (0.65 + rng.next() * 0.5);
+        const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+        if (i) g.lineTo(px, py); else g.moveTo(px, py);
+      }
+      g.closePath();
+      g.fill();
+    };
+    switch (p.kind) {
+      case 'terrestre':
+      case 'oceanico': {
+        g.fillStyle = k.c2;
+        g.fillRect(0, 0, S, S);
+        const n = p.kind === 'oceanico' ? 3 : 6;
+        for (let i = 0; i < n; i++) blob(rng.next() * S, rng.next() * S, S * (0.1 + rng.next() * 0.18), k.c1);
+        g.globalAlpha = 0.55;
+        for (let i = 0; i < 5; i++) g.fillRect(rng.next() * S, rng.next() * S, S * (0.2 + rng.next() * 0.3), Math.max(1, S * 0.025));
+        g.globalAlpha = 1;
+        g.fillStyle = 'rgba(240,248,255,.85)';
+        g.fillRect(0, 0, S, S * 0.08);
+        g.fillRect(0, S * 0.93, S, S * 0.07);
+        break;
+      }
+      case 'gelado':
+        g.strokeStyle = lerpHex(k.c2, '#ffffff', 0.2);
+        g.lineWidth = Math.max(1, S * 0.015);
+        for (let i = 0; i < 6; i++) {
+          g.beginPath();
+          g.moveTo(rng.next() * S, rng.next() * S);
+          for (let s = 0; s < 3; s++) g.lineTo(rng.next() * S, rng.next() * S);
+          g.stroke();
+        }
+        break;
+      case 'lava':
+        g.fillStyle = k.c2;
+        g.fillRect(0, 0, S, S);
+        g.strokeStyle = k.c1;
+        g.lineWidth = Math.max(1, S * 0.03);
+        for (let i = 0; i < 7; i++) {
+          g.beginPath();
+          g.moveTo(rng.next() * S, rng.next() * S);
+          for (let s = 0; s < 3; s++) g.lineTo(rng.next() * S, rng.next() * S);
+          g.stroke();
+        }
+        break;
+      case 'arido':
+      case 'deserto':
+        for (let i = 0; i < 7; i++) {
+          const cx = rng.next() * S, cy = rng.next() * S, rad = S * (0.04 + rng.next() * 0.07);
+          blob(cx, cy, rad, 'rgba(0,0,0,.22)', 6);
+          blob(cx - rad * 0.2, cy - rad * 0.2, rad * 0.6, 'rgba(255,255,255,.08)', 6);
+        }
+        break;
+      case 'toxico':
+      case 'estufa':
+        g.globalAlpha = 0.35;
+        for (let i = 0; i < 6; i++) g.fillRect(0, rng.next() * S, S, S * (0.04 + rng.next() * 0.06));
+        g.globalAlpha = 1;
+        break;
+    }
+    this.surfaces.set(key, c);
+    if (this.surfaces.size > 120) this.surfaces.delete(this.surfaces.keys().next().value!);
+    return c;
   }
 
   private drawBlackHole(name: string, supermassive: boolean): void {
@@ -429,6 +536,13 @@ export class SystemView {
     ctx.fillText('Nenhuma estrela ao alcance dos sensores. Abra o mapa e salte novamente.', this.w / 2, this.h / 2 + 16);
     ctx.textAlign = 'left';
   }
+}
+
+function lerpHex(a: string, b: string, t: number): string {
+  const x = parseInt(a.slice(1), 16);
+  const y = parseInt(b.slice(1), 16);
+  const ch = (s: number) => Math.round(((x >> s) & 255) + ((((y >> s) & 255) - ((x >> s) & 255)) * t));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
 }
 
 function hexA(hex: string, a: number): string {

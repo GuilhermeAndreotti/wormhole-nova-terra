@@ -1,5 +1,5 @@
 import type { App } from './app';
-import type { StationId, StationLabel, ShipSync, SurfaceInfo, Challenge, Liquid } from '../render/shipView';
+import type { StationId, StationLabel, ShipSync, SurfaceInfo, Challenge, Liquid, Biome, AlienSpecies } from '../render/shipView';
 import { h, fmt } from './dom';
 import { audio } from './audio';
 import { fmtLy, LANDINGS, LANDING_COST, DEPOSITS, STAMINA_MAX } from '../game/game';
@@ -134,6 +134,11 @@ export function shipSyncData(app: App): ShipSync {
     robotName: g.robotName,
     robotSkin: g.robotIsOrange ? 'laranja' : 'padrao',
     faults: s.faults.map((f) => ({ station: FAULTS[f].station as StationId, text: `${FAULTS[f].name} · ${FAULTS[f].where}` })),
+    systemKey: g.currentStar ? String(g.currentStar.id) : '',
+    planets: (g.currentSystem?.planets ?? []).map((p) => {
+      const k = planetLook(p);
+      return { c1: k.c1, c2: k.c2, size: p.size, gas: p.gas, rings: p.rings };
+    }),
   };
 }
 
@@ -615,6 +620,8 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
     deposits: DEPOSITS,
     ...pickChallenge(p, used),
     aliens: pickAliens(p, used),
+    species: alienSpecies(p),
+    biome: pickBiome(p),
     ruins: app.game.hasRuins(p),
     dilation: p.dilation,
     tempC: p.tempC,
@@ -628,11 +635,38 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
  * as criaturas nem sempre estão por perto do ponto de pouso.
  */
 function pickAliens(p: Planet, used: number): number {
-  const LIFE: Partial<Record<Planet['kind'], number>> = { terrestre: 0.4, oceanico: 0.34, toxico: 0.22, deserto: 0.15, gelado: 0.12, arido: 0.08 };
+  const LIFE: Partial<Record<Planet['kind'], number>> = { terrestre: 0.4, oceanico: 0.34, toxico: 0.26, deserto: 0.15, gelado: 0.14, arido: 0.08, lava: 0.06 };
   const hasLife = ((Math.imul(p.seed, 2246822519) >>> 0) / 4294967296) < (LIFE[p.kind] ?? 0);
   if (!hasLife) return 0;
   const roll = ((Math.imul(p.seed + used * 131, 3266489917) >>> 0) / 4294967296);
   return roll < 0.55 ? (roll < 0.14 ? 2 : 1) : 0;
+}
+
+/** Cada tipo de mundo tem sua própria espécie nativa. */
+function alienSpecies(p: Planet): AlienSpecies {
+  switch (p.kind) {
+    case 'terrestre':
+    case 'oceanico': return 'serpente';
+    case 'toxico': return 'medusa';
+    case 'gelado': return 'golem';
+    case 'lava': return 'salamandra';
+    default: return 'aranha';
+  }
+}
+
+/** Paisagem da superfície: flora e relevo de cada tipo de mundo (às vezes, uma floresta de cristais). */
+function pickBiome(p: Planet): Biome {
+  const roll = ((Math.imul(p.seed ^ 0x5bd1e995, 2654435761) >>> 0) / 4294967296);
+  if (roll < 0.14 && !['oceanico', 'terrestre'].includes(p.kind)) return 'cristais';
+  switch (p.kind) {
+    case 'terrestre':
+    case 'oceanico': return 'floresta';
+    case 'toxico': return 'fungos';
+    case 'gelado': return 'gelo';
+    case 'lava': return 'obsidiana';
+    case 'estufa': return 'enxofre';
+    default: return 'mesas';
+  }
 }
 
 /** Alguns planetas (não todos) têm um obstáculo entre você e os depósitos ricos. */
@@ -646,14 +680,20 @@ function pickChallenge(p: Planet, used: number): { challenge: Challenge; challen
   const ice = { challenge: 'ice' as const, challengeName: 'Fendas no gelo' };
   const geysers = (liquid: Liquid) => ({ challenge: 'geysers' as const, challengeName: 'Campo de gêiseres', liquid });
   const none = { challenge: 'none' as const, challengeName: '' };
+  const meteors = { challenge: 'meteors' as const, challengeName: 'Chuva de meteoros' };
+  const storm = { challenge: 'storm' as const, challengeName: 'Tempestade de poeira' };
+  const spores = { challenge: 'spores' as const, challengeName: 'Campo de esporos' };
+  // meteoros só chegam ao chão onde não há atmosfera para queimá-los
+  const airless = p.atm === 'nenhuma' || p.atm === 'tenue' || p.pressure < 0.05;
   switch (p.kind) {
-    case 'lava': return roll < 0.55 ? river('lava') : roll < 0.9 ? geysers('lava') : none;
-    case 'toxico': return roll < 0.6 ? river('acid') : roll < 0.85 ? geysers('water') : none;
-    case 'gelado': return roll < 0.65 ? ice : roll < 0.85 ? mountain : none;
-    case 'oceanico': return roll < 0.6 ? river('water') : none;
-    case 'deserto':
-    case 'arido': return roll < 0.5 ? mountain : roll < 0.7 ? geysers('water') : none;
-    case 'terrestre': return roll < 0.35 ? mountain : roll < 0.65 ? river('water') : none;
+    case 'lava': return roll < 0.45 ? river('lava') : roll < 0.75 ? geysers('lava') : roll < 0.9 && airless ? meteors : none;
+    case 'toxico': return roll < 0.4 ? river('acid') : roll < 0.6 ? geysers('water') : roll < 0.85 ? spores : none;
+    case 'gelado': return roll < 0.5 ? ice : roll < 0.68 ? mountain : roll < 0.85 && airless ? meteors : none;
+    case 'oceanico': return roll < 0.5 ? river('water') : roll < 0.7 ? spores : none;
+    case 'deserto': return roll < 0.32 ? mountain : roll < 0.45 ? geysers('water') : roll < 0.8 ? (airless ? meteors : storm) : none;
+    case 'arido': return roll < 0.35 ? mountain : roll < 0.5 ? geysers('water') : roll < 0.8 && airless ? meteors : none;
+    case 'terrestre': return roll < 0.25 ? mountain : roll < 0.5 ? river('water') : roll < 0.75 ? spores : none;
+    case 'estufa': return roll < 0.5 ? storm : roll < 0.75 ? mountain : none;
     default: return roll < 0.4 ? mountain : none;
   }
 }
@@ -664,6 +704,9 @@ export const CHALLENGE_HINT: Record<Challenge, string> = {
   mountain: 'Os depósitos ricos (roxos) estão no alto de uma montanha. Os penhascos são altos demais: procure as rampas e suba contornando cada terraço.',
   ice: 'O chão é gelo puro e escorrega: você demora para frear. Fendas profundas cortam a área e os depósitos ricos (roxos) estão do outro lado das pontes estreitas.',
   geysers: 'Os depósitos ricos (roxos) estão no meio de um campo de gêiseres. Quando um gêiser borbulha, ele vai explodir: espere o jato acabar e passe no intervalo.',
+  meteors: 'Os depósitos ricos (roxos) estão numa cratera sob uma chuva de meteoros. Um círculo vermelho marca onde cada pedra vai cair: saia dele antes do impacto.',
+  storm: 'Os depósitos ricos (roxos) ficam longe do módulo, e tempestades de poeira varrem a área. Quando o céu escurecer, abrigue-se colado a uma rocha até o vento passar.',
+  spores: 'Os depósitos ricos (roxos) estão no meio de um campo de esporos. Os casulos brilhantes incham quando você chega perto e estouram logo depois: passe longe deles ou corra.',
 };
 
 function landerModal(app: App): void {
