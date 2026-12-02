@@ -39,10 +39,10 @@ export class JumpPanel {
     }
     this.previewEl = h('div', { class: 'preview' });
     this.jumpBtn = h('button', { class: 'btn primary jump-btn', onclick: () => this.jump() }, 'INICIAR SALTO');
-    this.lsBtn = h('button', { class: 'btn jump-btn lightspeed-btn', onclick: () => { const t = this.app.mapView.target; if (t) void this.app.doLightspeed(t.x, t.y); } }, '⚡ JUMP TO LIGHTSPEED');
+    this.lsBtn = h('button', { class: 'btn jump-btn lightspeed-btn', onclick: () => { const t = this.app.mapView.target; if (t) void this.app.doLightspeed(t.x, t.y); } }, 'ϟ JUMP TO LIGHTSPEED');
     this.starEl = h('div', { class: 'star-info' });
     this.lockEl = h('div', { class: 'card nav-lock' },
-      h('h3', null, '🔒 Modo visualização'),
+      h('h3', null, '⊠ Modo visualização'),
       h('p', { class: 'small' }, 'Daqui você só consulta o mapa. Para definir coordenadas e saltar, vá até o ', h('b', null, 'console de navegação'), ' na ponte da Aurora.'),
       h('button', { class: 'btn primary', onclick: () => { audio.click(); this.app.setTab('nave'); } }, 'Ir para a ponte'),
     );
@@ -106,7 +106,7 @@ export class JumpPanel {
         const chk = t0 ? g.lightspeedTarget(t0.x, t0.y) : { ok: false, why: 'Selecione um ponto vazio fora da galáxia.' };
         this.lsBtn.disabled = !chk.ok || this.app.busy;
         this.lsBtn.title = chk.ok ? 'Deixar a Via Láctea' : chk.why;
-        this.lsBtn.textContent = chk.ok ? '⚡ JUMP TO LIGHTSPEED' : '⚡ LIGHTSPEED: ESCOLHA O VAZIO FORA DA GALÁXIA';
+        this.lsBtn.textContent = chk.ok ? 'ϟ JUMP TO LIGHTSPEED' : 'ϟ LIGHTSPEED: ESCOLHA O VAZIO FORA DA GALÁXIA';
       }
     }
     const x = clampC(Number(this.xIn.value));
@@ -117,7 +117,7 @@ export class JumpPanel {
     this.xIn.disabled = this.yIn.disabled = !nav;
     this.el.classList.toggle('locked', !nav);
     if (nav && g.hasFault('navegacao')) {
-      this.previewEl.replaceChildren(h('div', { class: 'card danger-card small' }, '⚡ Console de navegação em curto-circuito. Conserte na ponte antes de saltar.'));
+      this.previewEl.replaceChildren(h('div', { class: 'card danger-card small' }, 'ϟ Console de navegação em curto-circuito. Conserte na ponte antes de saltar.'));
       this.jumpBtn.disabled = true;
       this.jumpBtn.textContent = 'AVARIA NA NAVEGAÇÃO';
       return;
@@ -158,7 +158,7 @@ export class JumpPanel {
       if (t && bhHit) {
         const inside = bhHit.d < bhHit.bh.core;
         this.starEl.replaceChildren(h('div', { class: 'card danger-card' },
-          h('h4', null, `⚫ ${bhHit.bh.name}`),
+          h('h4', null, `● ${bhHit.bh.name}`),
           h('p', { class: 'small' }, inside
             ? 'Este ponto está além do horizonte de eventos. Um salto aqui é morte certa.'
             : 'Zona de captura de um buraco negro. A saída do salto será arrastada: dano pesado ao casco e anos de dilatação temporal na Terra.'),
@@ -241,7 +241,7 @@ export function systemPanel(app: App): HTMLElement {
     return h('div', { class: 'side-inner' },
       near
         ? h('div', { class: 'card danger-card' },
-          h('h3', null, `⚫ ${near.bh.name}`),
+          h('h3', null, `● ${near.bh.name}`),
           h('p', { class: 'small' }, near.bh.supermassive
             ? 'O buraco negro supermassivo no coração da galáxia. Milhões de sóis comprimidos num ponto.'
             : 'Um buraco negro estelar: o cadáver de uma estrela gigante. A Aurora flutua na borda da zona de captura.'),
@@ -250,7 +250,7 @@ export function systemPanel(app: App): HTMLElement {
             h('span', null, 'Zona de captura'), h('b', null, fmtLy(near.bh.r)),
             h('span', null, 'Horizonte de eventos'), h('b', null, fmtLy(near.bh.core)),
           ),
-          actionBtn('🌀 Processo de Penrose', used ? 'Ergosfera já explorada' : 'Roubar energia da rotação · danifica o casco · ~4 meses', used || s.energy >= g.energyMax, () => app.act(() => g.penrose(), 'success')),
+          actionBtn('⊚ Processo de Penrose', used ? 'Ergosfera já explorada' : 'Roubar energia da rotação · danifica o casco · ~4 meses', used || s.energy >= g.energyMax, () => app.act(() => g.penrose(), 'success')),
           h('p', { class: 'tiny muted' }, 'Mergulhar na ergosfera e ejetar massa permite extrair energia da rotação do buraco negro.'),
         )
         : null,
@@ -298,7 +298,7 @@ export function systemPanel(app: App): HTMLElement {
           for (const p of unscanned) if (g.scan(p.index).ok) n++;
           app.toast(`${n} planetas escaneados.`, 'good');
         },
-      }, `Escanear todos (${unscanned.length}⚡)`),
+      }, `Escanear todos (${unscanned.length}ϟ)`),
     ),
     h('div', { class: 'planet-list' },
       sys.planets.map((p) => {
@@ -326,10 +326,10 @@ export function systemPanel(app: App): HTMLElement {
   const res = h('div', { class: 'card' }, h('h4', null, 'Recursos do sistema'));
   if (sys.belt) {
     const left = g.usesLeft('belt', 3);
-    res.appendChild(actionBtn('⛏ Minerar cinturão de asteroides', `${left}/3 restantes · ~3 meses`, left <= 0, () => app.act(() => g.mineBelt())));
+    res.appendChild(actionBtn('⛏︎ Minerar cinturão de asteroides', `${left}/3 restantes · ~3 meses`, left <= 0, () => app.act(() => g.mineBelt())));
   }
   const left = g.usesLeft('star', 1);
-  res.appendChild(actionBtn('☀ Coleta estelar', s.upgrades.coletor ? `${left}/1 · ~4 meses · danifica o casco` : 'Requer Coletor Estelar', !s.upgrades.coletor || left <= 0, () => app.act(() => g.harvestStar())));
+  res.appendChild(actionBtn('☀︎ Coleta estelar', s.upgrades.coletor ? `${left}/1 · ~4 meses · danifica o casco` : 'Requer Coletor Estelar', !s.upgrades.coletor || left <= 0, () => app.act(() => g.harvestStar())));
   res.appendChild(h('p', { class: 'tiny muted' }, 'Gigantes gasosos fornecem energia e planetas rochosos fornecem materiais. Selecione um planeta.'));
 
   return h('div', { class: 'side-inner' }, header, list, res, emergencyCard(app));
@@ -340,7 +340,7 @@ function emergencyCard(app: App): HTMLElement | null {
   const s = g.state;
   if (s.energy >= 15) return null;
   return h('div', { class: 'card warn-card' },
-    h('h4', null, '⚠ Energia crítica'),
+    h('h4', null, '⚠︎ Energia crítica'),
     h('p', { class: 'small' }, 'Sobrecarregue o núcleo convertendo parte do casco em energia.'),
     actionBtn('Sobrecarga do núcleo', '-20% casco · +15 energia', s.hull <= 20, () => app.act(() => g.emergencyEnergy())),
   );
@@ -399,7 +399,7 @@ function planetCard(app: App, p: Planet): HTMLElement {
     if (g.canMine(p) && p.special !== 'terra') {
       const left = g.usesLeft(`m${p.index}`, LANDINGS);
       const suit = g.suitCheck(p);
-      actions.appendChild(actionBtn('🚀 Pousar e minerar', left <= 0 ? 'Depósitos acessíveis esgotados' : !suit.ok ? `🌡 ${suit.why}` : `${left}/${LANDINGS} pousos · −${g.landStamina(p)} disposição · ${Math.round(p.tempC)} °C`, left <= 0 || !suit.ok, () => {
+      actions.appendChild(actionBtn('▲ Pousar e minerar', left <= 0 ? 'Depósitos acessíveis esgotados' : !suit.ok ? `℃ ${suit.why}` : `${left}/${LANDINGS} pousos · −${g.landStamina(p)} disposição · ${Math.round(p.tempC)} °C`, left <= 0 || !suit.ok, () => {
         audio.click();
         app.setTab('nave');
         app.toast(`Vista o traje no armário da eclusa e embarque no módulo de pouso para descer em ${p.name}.`, 'info');
@@ -408,7 +408,7 @@ function planetCard(app: App, p: Planet): HTMLElement {
         const slots = g.robotSlots();
         const done = !!g.currentVisit?.used[`rb${p.index}`];
         const ok = slots > 0 && g.robotTargets().some((t) => t.index === p.index);
-        actions.appendChild(actionBtn(`🤖 Enviar ${g.robotName}`, done ? 'Já minerou este planeta neste sistema' : slots <= 0 ? 'Já minerou o máximo de planetas neste sistema' : !ok ? 'O robô não alcança este planeta' : `~${p.kind === 'lava' || p.kind === 'arido' ? '12–18' : '9–15'} materiais · não gasta seus pousos · ${slots} planeta(s) restante(s)`, !ok, () => app.runRobot(false, [p.index])));
+        actions.appendChild(actionBtn(`⚙︎ Enviar ${g.robotName}`, done ? 'Já minerou este planeta neste sistema' : slots <= 0 ? 'Já minerou o máximo de planetas neste sistema' : !ok ? 'O robô não alcança este planeta' : `~${p.kind === 'lava' || p.kind === 'arido' ? '12–18' : '9–15'} materiais · não gasta seus pousos · ${slots} planeta(s) restante(s)`, !ok, () => app.runRobot(false, [p.index])));
       }
     }
   } else {
@@ -416,7 +416,7 @@ function planetCard(app: App, p: Planet): HTMLElement {
     actions.appendChild(actionBtn('⬡ Coletar matéria exótica', `${left}/2 restantes · ~3 meses${star.region === 'nebulosa' ? ' · bônus de nebulosa' : ''}`, left <= 0 || g.state.energy >= g.energyMax, () => app.act(() => g.scoop(p.index))));
   }
   if (probed && p.habit >= 70 && p.special !== 'terra') {
-    actions.appendChild(actionBtn('🌍 Declarar Nova Terra', p.habit >= 90 ? 'Encerra a missão com vitória' : 'Final agridoce (habitabilidade < 90%)', false, () => app.confirmDeclare(p.index), 'declare'));
+    actions.appendChild(actionBtn('⊕ Declarar Nova Terra', p.habit >= 90 ? 'Encerra a missão com vitória' : 'Final agridoce (habitabilidade < 90%)', false, () => app.confirmDeclare(p.index), 'declare'));
   }
 
   return h('div', { class: 'card planet-card' },
@@ -477,7 +477,7 @@ function probeReport(p: Planet): string {
 
 export function logPage(app: App): HTMLElement {
   const log = [...app.game.state.log].reverse();
-  const icons = { jump: '⟿', info: '·', good: '✦', bad: '⚠', msg: '📡' };
+  const icons = { jump: '⟿', info: '·', good: '✦', bad: '⚠︎', msg: '⌁' };
   const visited = Object.entries(app.game.state.visited)
     .map(([id, v]) => ({ star: app.game.galaxy.stars[+id], v }))
     .filter((x) => x.v.best !== null || x.v.estBest !== null)
@@ -543,7 +543,7 @@ export function howToPlay(): HTMLElement {
       item('Vizinhança real:', 'perto do Sol estão as estrelas de verdade da Via Láctea, na direção certa do céu: Próxima e Alfa Centauri, Estrela de Barnard, Sírius, Tau Ceti, TRAPPIST-1 com seus sete planetas, Kepler-452… Mais longe estão sistemas de exoplanetas famosos: o escuríssimo TrES-2b, o azul HD 189733 b (chuva de vidro), 51 Pegasi b, o mundo de lava 55 Cancri e, K2-18 b, Kepler-22, Kepler-90, os planetas do pulsar PSR B1257+12… Os sistemas conhecidos têm os exoplanetas reais. No mapa, a vizinhança aparece ampliada (a distância real está no painel). O centro da galáxia é Sagitário A*.'),
       item('Traje e temperatura:', 'planetas longe da estrela são gelados e escuros (a lanterna do capacete acende sozinha); os próximos são fornos. O módulo só desce se o traje aguentar a temperatura: melhore-o no armário da eclusa. Perto do limite, o traje desgasta longe do módulo.'),
       item('Disposição:', 'cada pouso e cada depósito cansam (gravidade alta, frio/calor extremo e escuridão cansam mais). Exausto, você não desce mais: salte para outro sistema (a viagem é feita na criocâmara e você chega descansado) ou durma 6 meses na criocâmara. O robô não se cansa.'),
-      item('Recursos especiais:', 'além dos materiais existem 💎 cristais (depósitos ricos roxos, mundos de lava e áridos), 🧊 gelo (mundos gelados, oceânicos e cinturões) e 🔷 liga alienígena (só em ruínas). Os upgrades mais altos pedem esses recursos, então escolha bem onde pousar.'),
+      item('Recursos especiais:', 'além dos materiais existem ◇ cristais (depósitos ricos roxos, mundos de lava e áridos), ❅ gelo (mundos gelados, oceânicos e cinturões) e ◆ liga alienígena (só em ruínas). Os upgrades mais altos pedem esses recursos, então escolha bem onde pousar.'),
       item('Ruínas alienígenas:', 'raras. Um scan orbital revela “⟁ ruínas” no planeta. Pouse, ache o monólito roxo e estude-o: rende liga alienígena e uma pista da Nova Terra.'),
       item('Avarias:', 'saltos longos e capturas por buracos negros podem quebrar sistemas da nave. A estação avariada solta faíscas e luz vermelha: vá até ela e conserte. Enquanto isso, a avaria cobra seu preço (mais energia por salto, envelhecimento, casco, desvio ou até impedir o salto).'),
       item('Sistemas de buraco negro:', 'muito raros. Alguns sistemas orbitam um buraco negro giratório em vez de uma estrela (anel laranja no mapa). Os planetas mais internos sofrem dilatação temporal: cada minuto na superfície custa anos na Terra, mas as marés trazem à tona minério, cristais e até liga alienígena.'),
@@ -555,6 +555,6 @@ export function howToPlay(): HTMLElement {
       item('Buracos negros:', 'cair na zona de captura (círculo vermelho) causa dano pesado e anos de dilatação temporal na Terra. Passar do horizonte é fatal. A prévia do salto mostra o risco. Na borda, o Processo de Penrose rende muita energia.'),
       item('Floresta escura:', 'o universo é silencioso porque quem se revela é caçado. Saltos, coleta estelar e transmissões aumentam a sua assinatura. Encontros com outras inteligências são raríssimos, e responder pode custar caro. Ao declarar a Nova Terra, prefira um feixe estreito a uma transmissão aberta.'),
     ),
-    h('p', { class: 'muted small' }, 'Atalhos: 1–5 trocam de aba · WASD anda e Shift corre · E usa estações · +/− zoom · C centraliza na nave · G mostra a galáxia inteira · Enter nos campos X/Y salta.'),
+    h('p', { class: 'muted small' }, 'Atalhos: 1–5 trocam de aba · WASD anda e Shift corre · E usa estações · T abre o terminal de status · +/− zoom · C centraliza na nave · G mostra a galáxia inteira · Enter nos campos X/Y salta.'),
   );
 }

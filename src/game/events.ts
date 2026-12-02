@@ -42,7 +42,7 @@ export function rollArrivalEvent(star: Star, galaxy: Galaxy, armor: number): Gam
   const pool: [() => GameEvent, number][] = [
     [() => {
       const dmg = Math.round(irand(8, 20) * armor);
-      return { title: 'Tempestade solar', icon: '☄', tone: 'bad', hull: -dmg,
+      return { title: 'Tempestade solar', icon: '☄︎', tone: 'bad', hull: -dmg,
         text: `Uma ejeção de massa coronal atingiu a Aurora segundos após a saída do buraco de minhoca. O casco sofreu ${dmg}% de dano.` };
     }, star.cls === 'M' || star.cls === 'O' || star.cls === 'B' ? 3 : 1.2],
     [() => {
@@ -79,19 +79,19 @@ export function rollArrivalEvent(star: Star, galaxy: Galaxy, armor: number): Gam
     }, 1],
     [() => {
       const e = irand(5, 12);
-      return { title: 'Vazamento no reator', icon: '⚠', tone: 'bad', energy: -e,
+      return { title: 'Vazamento no reator', icon: '⚠︎', tone: 'bad', energy: -e,
         text: `A transição foi turbulenta e uma das bobinas de contenção rompeu. Você perdeu ${e} de energia antes de isolar o vazamento.` };
     }, 1],
     [() => {
       const mat = irand(8, 15);
-      return { title: 'Sonda Voyager-like perdida', icon: '✉', tone: 'neutral', materials: mat,
+      return { title: 'Sonda Voyager-like perdida', icon: '✉︎', tone: 'neutral', materials: mat,
         text: `Você encontrou uma sonda de uma missão terrestre antiga, lançada séculos atrás por um buraco de minhoca experimental. Nela, um disco dourado com sons da Terra. Você toca a gravação e recicla o resto: +${mat} de materiais.` };
     }, 0.5],
   ];
   if (star.region === 'nucleo') {
     pool.push([() => {
       const dmg = Math.round(irand(10, 18) * armor);
-      return { title: 'Radiação do núcleo', icon: '☢', tone: 'bad', hull: -dmg, age: 0.6,
+      return { title: 'Radiação do núcleo', icon: '☢︎', tone: 'bad', hull: -dmg, age: 0.6,
         text: `A densidade de estrelas aqui é absurda. A radiação atravessou parte da blindagem: ${dmg}% de dano ao casco, e seu corpo sentiu o golpe (envelhecimento celular equivalente a ~7 meses).` };
     }, 3]);
   }

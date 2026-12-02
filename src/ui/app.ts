@@ -10,7 +10,7 @@ import { h, mount, fmt } from './dom';
 import { audio } from './audio';
 import { JumpPanel, systemPanel, logPage, messagesPage, howToPlay } from './panels';
 import type { ShipView } from '../render/shipView';
-import { STATIONS, describeStation, useStation, shipSyncData, suitBreach } from './stations';
+import { STATIONS, describeStation, useStation, shipSyncData, suitBreach, openStatusTerminal } from './stations';
 import { FAULTS } from '../game/resources';
 import { progress, Unlocks } from '../game/progress';
 import { AchievementDef } from '../game/codex';
@@ -235,7 +235,7 @@ export class App {
         ),
         h('div', { class: 'title-row' },
           h('button', { class: 'btn ghost', onclick: () => this.showModal({ title: 'Como jogar', body: howToPlay(), wide: true }) }, 'Como jogar'),
-          h('button', { class: 'btn ghost', onclick: () => this.showArchive() }, `🏆 Arquivo · ${progress.counts.ach}/${progress.counts.achTotal}`),
+          h('button', { class: 'btn ghost', onclick: () => this.showArchive() }, `♛ Arquivo · ${progress.counts.ach}/${progress.counts.achTotal}`),
         ),
       ),
       h('div', { class: 'title-foot' }, matchMedia('(pointer: coarse)').matches ? 'Toque para ativar o som · Arraste e use pinça no mapa' : 'Clique para ativar o som · Teclas 1–5 trocam de aba'),
@@ -347,14 +347,15 @@ export class App {
       stat('Data terrestre', fmtDate(s.year)),
       stat('Prazo da Terra', `${fmt(left, 1)} anos`, bar(left, DEADLINE, 'deadline'), left < 15),
       stat('Energia', `${Math.floor(s.energy)} / ${g.energyMax}`, bar(s.energy, g.energyMax, 'energy'), s.energy < 20),
-      stat('Materiais', `${s.materials}`, h('div', { class: 'res-line', title: '💎 cristais · 🧊 gelo · 🔷 liga alienígena' }, `💎${s.res.cristal} 🧊${s.res.gelo} 🔷${s.res.liga}`)),
+      stat('Materiais', `${s.materials}`, h('div', { class: 'res-line', title: '◇ cristais · ❅ gelo · ◆ liga alienígena' }, `◇${s.res.cristal} ❅${s.res.gelo} ◆${s.res.liga}`)),
       stat('Casco', `${Math.round(s.hull)}%`, bar(s.hull, 100, 'hull'), s.hull < 30),
       stat('Idade', `${fmt(s.age, 1)} anos`, bar(AGE_MAX - s.age, AGE_MAX - 34, 'age'), s.age > AGE_MAX - 8),
       stat('Disposição', `${Math.floor(s.stamina)}`, bar(s.stamina, 100, 'stamina'), s.stamina < 25),
       stat('Assinatura', `${g.visibilityLabel()} · ${Math.round(s.visibility)}`, bar(s.visibility, 100, 'vis'), s.visibility >= 60),
       stat('Posição', `${s.pos.x}, ${s.pos.y}`),
       h('div', { class: 'hud-actions' },
-        h('button', { class: 'icon-btn', title: 'Som', onclick: () => { audio.init(); audio.setMuted(!audio.muted); this.renderHud(); } }, audio.muted ? '🔇' : '🔊'),
+        h('button', { class: 'icon-btn', title: 'Terminal de status (T)', onclick: () => { audio.click(); openStatusTerminal(this); } }, '▤'),
+        h('button', { class: 'icon-btn', title: 'Som', onclick: () => { audio.init(); audio.setMuted(!audio.muted); this.renderHud(); } }, audio.muted ? '∅' : '♪'),
         h('button', { class: 'icon-btn', title: 'Menu', onclick: () => this.showMenu() }, '☰'),
       ),
     );
@@ -495,14 +496,14 @@ export class App {
     if (r.newFaults.length && !this.game.state.ended) {
       const f = FAULTS[r.newFaults[0]];
       audio.alert();
-      this.toast(`⚠ AVARIA: ${f.name} (${f.where}). ${f.effect}`, 'bad');
+      this.toast(`⚠︎ AVARIA: ${f.name} (${f.where}). ${f.effect}`, 'bad');
     }
     // o robô minerador desce sozinho ao chegar num sistema
     if (r.star && !this.pendingEnd && !this.game.state.ended) {
       const g = this.game;
       if (g.state.robotAuto) this.runRobot(true);
       else if (g.state.upgrades.robo && g.robotSlots() > 0 && g.robotTargets().length) {
-        this.toast(`🤖 ${g.robotName} pronto: pode minerar ${Math.min(g.robotSlots(), g.robotTargets().length)} planeta(s) neste sistema. Escolha no mapa ou na bancada.`, 'info');
+        this.toast(`⚙︎ ${g.robotName} pronto: pode minerar ${Math.min(g.robotSlots(), g.robotTargets().length)} planeta(s) neste sistema. Escolha no mapa ou na bancada.`, 'info');
       }
     }
     if (this.pendingEnd) {
@@ -598,7 +599,7 @@ export class App {
   private onTransmission(t: Transmission): void {
     audio.message();
     if (t.id === 0) return;
-    this.toast(`📡 Transmissão da Terra: “${t.title}”`, 'msg');
+    this.toast(`⌁ Transmissão da Terra: “${t.title}”`, 'msg');
     if (t.clueTier !== undefined || t.id >= 11) this.openTransmission(t);
   }
 
@@ -607,7 +608,7 @@ export class App {
     const year = START_YEAR + t.at;
     this.showModal({
       title: t.title,
-      icon: '📡',
+      icon: '⌁',
       wide: true,
       body: h('div', { class: 'transmission' },
         h('div', { class: 'tx-meta' }, `De: ${t.from} · enviada em ${fmtDate(year)}`),
@@ -629,7 +630,7 @@ export class App {
     const pct = (m: DeclareMode) => `${Math.round(this.game.exposureRisk(m) * 100)}%`;
     this.showModal({
       title: `Declarar ${p.name} como Nova Terra?`,
-      icon: '🌍',
+      icon: '⊕',
       tone: great ? 'good' : 'neutral',
       body: h('div', null,
         h('p', null, `Habitabilidade confirmada: `, h('b', null, `${p.habit}%`), '.'),
@@ -675,7 +676,7 @@ export class App {
     const s = g.state;
     const texts: Record<EndInfo['kind'], { title: string; icon: string; body: string[] }> = {
       vitoria: {
-        title: 'NOVA TERRA', icon: '🌍',
+        title: 'NOVA TERRA', icon: '⊕',
         body: [
           `As coordenadas de ${e.planetName} (${e.x}, ${e.y}) cruzam a galáxia em poucos segundos de espaço dobrado. Na Terra, é ${fmtDate(s.year)}.`,
           'Doze Arcas acendem seus motores ao mesmo tempo. Nas praças, as pessoas choram, se abraçam e olham para cima.',
@@ -684,7 +685,7 @@ export class App {
         ],
       },
       agridoce: {
-        title: 'UM LAR IMPERFEITO', icon: '🌗',
+        title: 'UM LAR IMPERFEITO', icon: '◐',
         body: [
           `${e.planetName} não é o paraíso: ${e.habit}% de habitabilidade. Mas é um mundo, e a Terra não tinha mais tempo para esperar.`,
           'As Arcas chegam. Os primeiros anos são brutais: domos pressurizados, colheitas que falham, um céu da cor errada.',
@@ -692,7 +693,7 @@ export class App {
         ],
       },
       exposta: {
-        title: 'A FLORESTA ESCUTA', icon: '🌘',
+        title: 'A FLORESTA ESCUTA', icon: '◑',
         body: [
           `As coordenadas de ${e.planetName} viajam abertamente pela galáxia. As Arcas partem, e a humanidade chega a um céu novo (${e.habit}% de habitabilidade).`,
           'Por quarenta anos, a colônia cresce. Crianças aprendem a nadar em mares estranhos e cidades sobem nas encostas.',
@@ -701,7 +702,7 @@ export class App {
         ],
       },
       buraco_negro: {
-        title: 'O HORIZONTE', icon: '⚫',
+        title: 'O HORIZONTE', icon: '●',
         body: [
           `A saída do buraco de minhoca se abre além do horizonte de eventos de ${e.bhName}. Daqui, nem a luz escapa.`,
           'Para quem olha de fora, a Aurora congela na borda, avermelhando e escurecendo para sempre. Para você, a queda continua, rápida e silenciosa, em direção a um ponto onde as leis que conhecemos deixam de valer.',
@@ -709,7 +710,7 @@ export class App {
         ],
       },
       floresta: {
-        title: 'A FLORESTA RESPONDEU', icon: '☄',
+        title: 'A FLORESTA RESPONDEU', icon: '☄︎',
         body: [
           'O objeto atinge a Aurora sem aviso, sem ódio e sem hesitação. Não sobra quase nada.',
           'Em algum lugar, alguém risca uma linha numa lista: mais uma civilização jovem e barulhenta que acendeu uma fogueira no escuro.',
@@ -717,7 +718,7 @@ export class App {
         ],
       },
       prazo: {
-        title: 'O SILÊNCIO', icon: '🌑',
+        title: 'O SILÊNCIO', icon: '●',
         body: [
           `O ano é ${Math.floor(s.year)}. As transmissões da Terra ficaram mais curtas, depois mais espaçadas, até que pararam.`,
           'A Aurora continua lá fora, com os receptores ligados, ouvindo um planeta que não fala mais.',
@@ -725,14 +726,14 @@ export class App {
         ],
       },
       idade: {
-        title: 'FIM DA JORNADA', icon: '🕯',
+        title: 'FIM DA JORNADA', icon: '†',
         body: [
           `Aos ${Math.floor(s.age)} anos, o seu corpo finalmente cede. A Aurora registra o último batimento e entra em modo automático.`,
           'Os registros de bordo, cada scan, cada sonda, cada estrela visitada, serão transmitidos à Terra. Talvez ajudem quem vier depois.',
         ],
       },
       casco: {
-        title: 'CASCO ROMPIDO', icon: '💥',
+        title: 'CASCO ROMPIDO', icon: '✸',
         body: [
           'Um alarme, um estalo seco e o silêncio do vácuo. O casco da Aurora não aguentou mais.',
           'Na Terra, o sinal da nave desaparece dos monitores. Lia passa a noite inteira olhando para a tela, esperando que ele volte.',
@@ -749,7 +750,7 @@ export class App {
         ],
       },
       perdido: {
-        title: 'À DERIVA', icon: '🛰',
+        title: 'À DERIVA', icon: '⊶',
         body: [
           'Sem energia exótica, o motor de dobra está morto. A Aurora flutua entre as estrelas, imóvel em escala galáctica.',
           'Você manda uma última mensagem para casa, sabendo que ela levará séculos para chegar.',
@@ -784,7 +785,7 @@ export class App {
           ].map(([k, v]) => h('div', null, h('span', null, k), h('b', null, v))),
         ),
         this.runAchievements.length > 0 && h('div', { class: 'end-ach' },
-          h('h3', null, `🏆 Conquistas desta missão (${this.runAchievements.length})`),
+          h('h3', null, `♛ Conquistas desta missão (${this.runAchievements.length})`),
           h('div', { class: 'chips' }, this.runAchievements.map((a) => h('span', { class: 'chip' }, `${a.icon} ${a.title}`))),
         ),
         h('p', { class: 'muted small' }, `Finais descobertos: ${progress.counts.endings} de ${progress.counts.endingsTotal}. Veja todos no Arquivo, na tela inicial.`),
@@ -801,7 +802,7 @@ export class App {
   private onUnlock(u: Unlocks): void {
     for (const a of u.achievements) {
       this.runAchievements.push(a);
-      if (!this.game?.state.ended) this.toast(`🏆 Conquista: ${a.title}. ${a.desc}`, 'good');
+      if (!this.game?.state.ended) this.toast(`♛ Conquista: ${a.title}. ${a.desc}`, 'good');
     }
     if (u.achievements.length) audio.success();
     if (u.codex.length && !this.game?.state.ended) this.codexToast(u.codex.map((e) => e.title));
@@ -820,7 +821,7 @@ export class App {
     }
     this.codexNames.push(...names);
     const n = this.codexNames;
-    this.codexEl.textContent = `📖 Novo no códex: ${n.slice(0, 4).join(', ')}${n.length > 4 ? ` e mais ${n.length - 4}` : ''}`;
+    this.codexEl.textContent = `≡ Novo no códex: ${n.slice(0, 4).join(', ')}${n.length > 4 ? ` e mais ${n.length - 4}` : ''}`;
     this.codexEl.classList.remove('out');
     for (const t of this.codexTimers) clearTimeout(t);
     const el = this.codexEl;
@@ -896,6 +897,7 @@ export class App {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const tabs: Record<string, Tab> = { '1': 'nave', '2': 'mapa', '3': 'sistema', '4': 'diario', '5': 'transmissoes', '6': 'arquivo' };
     if (tabs[e.key]) this.setTab(tabs[e.key]);
+    else if (e.key.toLowerCase() === 't' && !e.repeat) { audio.click(); openStatusTerminal(this); }
     else if (this.tab === 'mapa') {
       if (e.key === '+' || e.key === '=') this.mapView.zoom(1.3);
       else if (e.key === '-') this.mapView.zoom(1 / 1.3);

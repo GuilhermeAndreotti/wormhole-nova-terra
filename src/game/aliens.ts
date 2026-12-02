@@ -126,7 +126,7 @@ export function encounterView(g: Game, e: EncounterState): EncounterView {
       };
     case 'cacador':
       return {
-        title: 'Algo nos encontrou', icon: '☄',
+        title: 'Algo nos encontrou', icon: '☄︎',
         text: [
           'Alarme de proximidade. Um objeto pequeno, frio e escuro se aproxima a uma fração considerável da velocidade da luz, numa trajetória que não tem nada de natural.',
           'Não há tentativa de contato, nem precisa haver. É assim que a floresta responde a quem faz barulho.',
@@ -211,14 +211,14 @@ export function resolveEncounter(g: Game, e: EncounterState, choice: string): En
         s.energy -= 15;
         const r = g.blindJump(irand(800, 2500), rand(0, Math.PI * 2));
         g.addVisibility(-25, false);
-        return { title: 'Fuga às cegas', icon: '☄', tone: r.capture ? 'bad' : 'good',
+        return { title: 'Fuga às cegas', icon: '☄︎', tone: r.capture ? 'bad' : 'good',
           text: 'Você salta sem coordenadas. Quando o túnel se fecha, o objeto ficou para trás, a milhares de anos-luz. Por enquanto.' +
             (r.capture ? ` Mas a saída caiu na zona de captura de ${r.capture.name}: casco −${r.capture.dmg}%, e ${r.capture.years} anos se passaram na Terra.` : '') };
       }
       if (Math.random() < hideChance(g)) {
         g.addVisibility(-35, false);
         g.advance(0.5, 1);
-        return { title: 'Despercebido', icon: '☄', tone: 'good',
+        return { title: 'Despercebido', icon: '☄︎', tone: 'good',
           text: 'Reator desligado, suporte de vida no mínimo, nenhuma emissão. O objeto passa a poucos milhares de quilômetros, hesita... e segue em frente. Você passa seis meses no escuro antes de ousar religar os sistemas.' };
       }
       {
@@ -227,10 +227,10 @@ export function resolveEncounter(g: Game, e: EncounterState, choice: string): En
         g.addLog(`Atacado por um caçador: casco −${dmg}%.`, 'bad');
         if (s.hull <= 0) {
           g.finish('floresta');
-          return { title: 'A floresta respondeu', icon: '☄', tone: 'bad', text: 'O objeto não hesita.' };
+          return { title: 'A floresta respondeu', icon: '☄︎', tone: 'bad', text: 'O objeto não hesita.' };
         }
         g.addVisibility(-10, false);
-        return { title: 'Atingido', icon: '☄', tone: 'bad',
+        return { title: 'Atingido', icon: '☄︎', tone: 'bad',
           text: `O objeto não hesita. O impacto atravessa a blindagem e parte da Aurora vira vapor (casco −${dmg}%). Você sobrevive por pouco. Ele não volta: talvez tenha concluído que você está morto.` };
       }
   }

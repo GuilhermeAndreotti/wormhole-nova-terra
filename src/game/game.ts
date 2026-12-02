@@ -742,7 +742,7 @@ export class Game {
     this.advance(0.03);
     this.changed();
     if (years > 0) this.addLog(`O robô trabalhou perto do horizonte: ${fmtNum(years)} anos se passaram na Terra.`, 'bad');
-    return { ok: true, msg: `🤖 Robô minerador: +${gain} materiais${resGot ? ` ${resGot}` : ''} (${names.join(', ')}).${years ? ` ⏳ +${String(years).replace('.', ',')} anos na Terra.` : ''}`.replace('🤖 Robô minerador', `🤖 ${this.robotName}`), gain, planets: names, years };
+    return { ok: true, msg: `⚙︎ Robô minerador: +${gain} materiais${resGot ? ` ${resGot}` : ''} (${names.join(', ')}).${years ? ` ⧗ +${String(years).replace('.', ',')} anos na Terra.` : ''}`.replace('⚙︎ Robô minerador', `⚙︎ ${this.robotName}`), gain, planets: names, years };
   }
 
   /** O traje rompeu na superfície: o cabo do módulo puxa o astronauta de volta, com semanas de recuperação. */
@@ -1029,7 +1029,7 @@ export class Game {
     this.state.robotName = n;
     this.addLog(`O robô minerador agora se chama ${n}.`, 'info');
     this.changed();
-    return { ok: true, msg: `🤖 ${n} pronto para o trabalho.` };
+    return { ok: true, msg: `⚙︎ ${n} pronto para o trabalho.` };
   }
 
   /** Nome secreto: o robô vira laranja e branco. */
@@ -1061,7 +1061,7 @@ export class Game {
     this.addLog('Instalado: Jump to Lightspeed. A Aurora agora salta direto para a velocidade da luz, sem buraco de minhoca.', 'good');
     this.advance(0.2);
     this.changed();
-    return { ok: true, msg: '⚡ Jump to Lightspeed instalado.' };
+    return { ok: true, msg: 'ϟ Jump to Lightspeed instalado.' };
   }
 
   /** O salto secreto só funciona no vazio fora da galáxia (ainda dentro do mapa). */
@@ -1141,7 +1141,7 @@ export class Game {
     this.addLog(`Ruínas alienígenas em ${planet.name}: +${liga} liga alienígena, +${mat} materiais e uma pista.`, 'good');
     this.advance(0.08);
     this.changed();
-    return { ok: true, msg: `⟁ Ruínas exploradas: +${liga} 🔷 liga alienígena, +${mat} materiais.`, clue, liga, text };
+    return { ok: true, msg: `⟁ Ruínas exploradas: +${liga} ◆ liga alienígena, +${mat} materiais.`, clue, liga, text };
   }
 
   // ---------- avarias ----------
@@ -1190,7 +1190,7 @@ export class Game {
     this.addLog(`Avaria consertada: ${f.name}${improvise ? ' (gambiarra)' : ''}.`, 'good');
     this.advance(0.05);
     this.changed();
-    return { ok: true, msg: `🔧 ${f.name}: consertado.` };
+    return { ok: true, msg: `✚ ${f.name}: consertado.` };
   }
 
   buyUpgrade(id: UpgradeId): ActionResult {

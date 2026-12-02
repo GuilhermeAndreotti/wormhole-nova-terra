@@ -53,7 +53,7 @@ export const UPGRADES: UpgradeDef[] = [
     costs: [30],
   },
   {
-    id: 'coletor', name: 'Coletor Estelar', icon: '☀',
+    id: 'coletor', name: 'Coletor Estelar', icon: '☀︎',
     desc: 'Permite extrair energia diretamente da coroa da estrela.',
     levels: ['Indisponível', 'Coleta estelar liberada'],
     costs: [40],
@@ -67,7 +67,7 @@ export const UPGRADES: UpgradeDef[] = [
     res: [{}, { cristal: 2 }],
   },
   {
-    id: 'crio', name: 'Criocâmara', icon: '❄',
+    id: 'crio', name: 'Criocâmara', icon: '❄︎',
     desc: 'Hiberna durante os saltos: o corpo envelhece bem menos.',
     levels: ['Envelhece 25% do tempo do salto', 'Envelhece 8% do tempo do salto'],
     costs: [35],
@@ -95,14 +95,14 @@ export const UPGRADES: UpgradeDef[] = [
     res: [{ cristal: 2 }],
   },
   {
-    id: 'robo', name: 'Robô minerador', icon: '🤖',
+    id: 'robo', name: 'Robô minerador', icon: '⚙︎',
     desc: 'Montado na bancada do laboratório. Ao chegar num sistema, ele desce sozinho e minera planetas rochosos para você.',
     levels: ['Não construído', 'Minera 1 planeta por sistema', 'Minera 2 planetas por sistema', 'Minera 3 planetas por sistema'],
     costs: [40, 65, 95],
     res: [{}, { gelo: 2 }, { cristal: 2, liga: 1 }],
   },
   {
-    id: 'traje', name: 'Traje EVA', icon: '🧑‍🚀',
+    id: 'traje', name: 'Traje EVA', icon: '☊',
     desc: 'Isolamento térmico, aquecedores e refrigeração do traje. Define quais planetas você aguenta pisar: os distantes são gelados e escuros, os próximos da estrela são fornos.',
     levels: ['Aguenta de −60 °C a 70 °C', 'Aguenta de −120 °C a 150 °C', 'Aguenta de −180 °C a 260 °C', 'Aguenta de −273 °C a 460 °C'],
     costs: [30, 55, 85],

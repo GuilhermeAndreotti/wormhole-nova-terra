@@ -39,7 +39,7 @@ function codexView(rerender: () => void): Node {
   const entries = CODEX.filter((e) => cat === 'todos' || e.cat === cat);
   return h('div', null,
     h('div', { class: 'arc-filters' },
-      [{ id: 'todos' as const, label: 'Tudo', icon: '📖' }, ...CODEX_CATS].map((c) =>
+      [{ id: 'todos' as const, label: 'Tudo', icon: '≡' }, ...CODEX_CATS].map((c) =>
         h('button', {
           class: `arc-filter${cat === c.id ? ' active' : ''}`,
           onclick: () => { audio.click(); cat = c.id; rerender(); },
@@ -97,9 +97,9 @@ export function archivePage(): HTMLElement {
         `Registros de todas as suas missões · ${progress.data.runs} ${progress.data.runs === 1 ? 'missão concluída' : 'missões concluídas'}` +
         (progress.data.bestScore ? ` · melhor pontuação: ${progress.data.bestScore.toLocaleString('pt-BR')}` : '')),
       h('div', { class: 'arc-tabs' },
-        tab('conquistas', '🏆 Conquistas', `${c.ach}/${c.achTotal} · ${pct(c.ach, c.achTotal)}`),
-        tab('codex', '📖 Códex', `${c.codex}/${c.codexTotal} · ${pct(c.codex, c.codexTotal)}`),
-        tab('finais', '🎬 Finais', `${c.endings}/${c.endingsTotal}`),
+        tab('conquistas', '♛ Conquistas', `${c.ach}/${c.achTotal} · ${pct(c.ach, c.achTotal)}`),
+        tab('codex', '≡ Códex', `${c.codex}/${c.codexTotal} · ${pct(c.codex, c.codexTotal)}`),
+        tab('finais', '▶ Finais', `${c.endings}/${c.endingsTotal}`),
       ),
       section === 'conquistas' ? achievementsView() : section === 'codex' ? codexView(render) : endingsView(),
     );

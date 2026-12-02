@@ -278,7 +278,7 @@ export class MapView {
       if (R > 18 || bh.supermassive) {
         ctx.fillStyle = 'rgba(255,140,120,0.85)';
         ctx.font = '11px system-ui, sans-serif';
-        ctx.fillText(`⚫ ${bh.name}`, x + Math.max(R, 8) * 0.72 + 4, y - Math.max(R, 8) * 0.72);
+        ctx.fillText(`● ${bh.name}`, x + Math.max(R, 8) * 0.72 + 4, y - Math.max(R, 8) * 0.72);
       }
     }
 

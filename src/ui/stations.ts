@@ -13,12 +13,12 @@ import { progress } from '../game/progress';
 export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; where: string }> = {
   nav: { name: 'Console de navegação', icon: '⌖', where: 'Ponte' },
   sensor: { name: 'Estação de sensores', icon: '◈', where: 'Ponte' },
-  comms: { name: 'Comunicações', icon: '📡', where: 'Ponte' },
+  comms: { name: 'Comunicações', icon: '⌁', where: 'Ponte' },
   feixe: { name: 'Transmissor de feixe', icon: '⟶', where: 'Ponte', upgrade: 'feixe' },
   scanner: { name: 'Scanner espectral', icon: '◈', where: 'Laboratório', upgrade: 'scanner' },
   sondas: { name: 'Fábrica de sondas', icon: '⇣', where: 'Laboratório', upgrade: 'sondas' },
-  crio: { name: 'Criocâmara', icon: '❄', where: 'Criogenia', upgrade: 'crio' },
-  locker: { name: 'Armário de trajes', icon: '🧑‍🚀', where: 'Eclusa', upgrade: 'traje' },
+  crio: { name: 'Criocâmara', icon: '❄︎', where: 'Criogenia', upgrade: 'crio' },
+  locker: { name: 'Armário de trajes', icon: '☊', where: 'Eclusa', upgrade: 'traje' },
   airlock: { name: 'Porta da eclusa', icon: '⎔', where: 'Eclusa' },
   estabilizador: { name: 'Estabilizador de salto', icon: '◎', where: 'Engenharia', upgrade: 'estabilizador' },
   amortecedor: { name: 'Amortecedor de assinatura', icon: '◐', where: 'Engenharia', upgrade: 'amortecedor' },
@@ -26,14 +26,14 @@ export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; w
   terminal: { name: 'Terminal de status', icon: '▤', where: 'Engenharia' },
   hatch: { name: 'Escotilha', icon: '⎔', where: 'Casco externo' },
   blindagem: { name: 'Placas de blindagem', icon: '▣', where: 'Casco externo', upgrade: 'blindagem' },
-  coletor: { name: 'Base do coletor estelar', icon: '☀', where: 'Casco externo', upgrade: 'coletor' },
+  coletor: { name: 'Base do coletor estelar', icon: '☀︎', where: 'Casco externo', upgrade: 'coletor' },
   telescopio: { name: 'Montagem do telescópio', icon: '✧', where: 'Casco externo', upgrade: 'telescopio' },
-  repair: { name: 'Placa danificada', icon: '🔧', where: 'Casco externo' },
-  lander: { name: 'Módulo de pouso', icon: '🚀', where: 'Eclusa' },
-  liftoff: { name: 'Módulo de pouso', icon: '🚀', where: 'Superfície' },
-  ore: { name: 'Depósito de minério', icon: '⛏', where: 'Superfície' },
-  oreRich: { name: 'Depósito rico', icon: '💎', where: 'Superfície' },
-  workbench: { name: 'Bancada de construção', icon: '🛠', where: 'Laboratório', upgrade: 'robo' },
+  repair: { name: 'Placa danificada', icon: '✚', where: 'Casco externo' },
+  lander: { name: 'Módulo de pouso', icon: '▲', where: 'Eclusa' },
+  liftoff: { name: 'Módulo de pouso', icon: '▲', where: 'Superfície' },
+  ore: { name: 'Depósito de minério', icon: '⛏︎', where: 'Superfície' },
+  oreRich: { name: 'Depósito rico', icon: '◇', where: 'Superfície' },
+  workbench: { name: 'Bancada de construção', icon: '⊞', where: 'Laboratório', upgrade: 'robo' },
   ruin: { name: 'Ruínas alienígenas', icon: '⟁', where: 'Superfície' },
 };
 
@@ -73,7 +73,7 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
   const st = STATIONS[id];
   const base = { name: st.name, icon: st.icon };
   const fault = faultAt(app, id);
-  if (fault) return { name: `AVARIA: ${FAULTS[fault].name}`, icon: '⚠', sub: 'Consertar agora', ok: true };
+  if (fault) return { name: `AVARIA: ${FAULTS[fault].name}`, icon: '⚠︎', sub: 'Consertar agora', ok: true };
   if (id === 'locker') {
     const u = upgradeState(app, 'traje');
     const [lo, hi] = g.suitRange;
@@ -91,7 +91,7 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
     return { ...base, sub: `Instalar nível ${u.lvl + 1} · ${u.costText}${u.affordable ? '' : ` (faltam ${u.missing})`}`, ok: u.affordable };
   }
   switch (id) {
-    case 'nav': return { ...base, sub: g.lightspeedUnlocked && !s.lightspeed ? '✦ Um projeto desconhecido apareceu no console' : s.lightspeed ? 'Definir coordenadas · ⚡ Lightspeed pronto' : 'Definir coordenadas e saltar', ok: true };
+    case 'nav': return { ...base, sub: g.lightspeedUnlocked && !s.lightspeed ? '✦ Um projeto desconhecido apareceu no console' : s.lightspeed ? 'Definir coordenadas · ϟ Lightspeed pronto' : 'Definir coordenadas e saltar', ok: true };
     case 'sensor': return { ...base, sub: g.currentSystem ? 'Scans e sondas do sistema atual' : 'Nada para escanear aqui', ok: true };
     case 'comms': return { ...base, sub: s.unread.length ? `${s.unread.length} transmissão(ões) nova(s)` : 'Transmissões e silêncio de rádio', ok: true };
     case 'terminal': return { ...base, sub: 'Estado da nave e diário de bordo', ok: true };
@@ -158,7 +158,7 @@ export function useStation(app: App, id: StationId, n = 0): void {
     case 'comms':
       app.showModal({
         title: 'Comunicações',
-        icon: '📡',
+        icon: '⌁',
         body: h('div', null,
           h('p', null, s.unread.length ? `Há ${s.unread.length} transmissão(ões) da Terra não lida(s).` : 'Nenhuma transmissão nova da Terra.'),
           h('p', { class: 'small muted' }, `Assinatura atual: ${Math.round(s.visibility)} (${g.visibilityLabel()}). O silêncio de rádio desliga quase tudo por um ano para a galáxia esquecer de você.`),
@@ -172,16 +172,7 @@ export function useStation(app: App, id: StationId, n = 0): void {
       });
       return;
     case 'terminal':
-      app.showModal({
-        title: 'Terminal de status',
-        icon: '▤',
-        wide: true,
-        body: statusBody(app),
-        buttons: [
-          { label: 'Diário de bordo', onClick: () => app.setTab('diario') },
-          { label: 'Fechar', primary: true },
-        ],
-      });
+      openStatusTerminal(app);
       return;
     case 'airlock':
       if (!ship.suit) {
@@ -211,7 +202,7 @@ export function useStation(app: App, id: StationId, n = 0): void {
       if (left > 0) {
         app.showModal({
           title: 'Decolar agora?',
-          icon: '🚀',
+          icon: '▲',
           body: `Ainda há ${left} depósito(s) de minério nesta área. Ao decolar, este pouso conta como usado.`,
           buttons: [{ label: 'Ficar' }, { label: 'Decolar', primary: true, onClick: go }],
         });
@@ -246,7 +237,7 @@ export function useStation(app: App, id: StationId, n = 0): void {
           body: h('div', null,
             h('p', null, r.text),
             h('div', { class: 'chips' },
-              h('span', { class: 'chip' }, `+${r.liga} 🔷 liga alienígena`),
+              h('span', { class: 'chip' }, `+${r.liga} ◆ liga alienígena`),
               h('span', { class: 'chip' }, 'Pista da Nova Terra no mapa'),
             ),
             h('p', { class: 'tiny muted' }, 'A liga alienígena é rara e é exigida pelos upgrades mais avançados.'),
@@ -279,7 +270,7 @@ function nameRobotModal(app: App, then?: () => void): void {
       return;
     }
     audio.blip();
-    app.toast(g.robotIsOrange ? `🟠 ${g.robotName} pinta a carcaça de laranja e branco e solta bipes rabugentos.` : r.msg, 'good');
+    app.toast(g.robotIsOrange ? `● ${g.robotName} pinta a carcaça de laranja e branco e solta bipes rabugentos.` : r.msg, 'good');
     checkSecret(app);
     if (then) setTimeout(then, 60);
   };
@@ -289,7 +280,7 @@ function nameRobotModal(app: App, then?: () => void): void {
   });
   app.showModal({
     title: 'Nome do robô',
-    icon: '🤖',
+    icon: '⚙︎',
     body: h('div', null, h('p', null, 'Seu robô minerador está pronto e já está passeando pela nave. Como ele vai se chamar?'), input),
     buttons: [{ label: 'Pronto', primary: true, onClick: save }],
   });
@@ -327,7 +318,7 @@ function navSecretModal(app: App): void {
     icon: '⌖',
     body: h('div', null,
       s.lightspeed
-        ? h('p', null, 'O motor Jump to Lightspeed está instalado. No mapa, escolha um ponto ', h('b', null, 'totalmente vazio, fora da galáxia'), ' (mas ainda dentro do mapa) e use o botão ⚡.')
+        ? h('p', null, 'O motor Jump to Lightspeed está instalado. No mapa, escolha um ponto ', h('b', null, 'totalmente vazio, fora da galáxia'), ' (mas ainda dentro do mapa) e use o botão ϟ.')
         : h('p', null, `Um projeto que não estava no manual da Aurora, deixado por ${g.robotName}: um motor que dispensa o buraco de minhoca e salta direto para a velocidade da luz. Ninguém sabe para onde ele leva.`),
       !s.lightspeed && h('div', { class: 'kv' }, h('span', null, 'Custo'), h('b', { style: `color:${can ? 'var(--good)' : 'var(--bad)'}` }, resText(c.res, c.materials))),
     ),
@@ -366,7 +357,7 @@ function lockerModal(app: App): void {
   const [lo, hi] = g.suitRange;
   app.showModal({
     title: 'Armário de trajes',
-    icon: '🧑‍🚀',
+    icon: '☊',
     body: h('div', { class: 'up-modal' },
       h('div', { class: 'pips big' }, Array.from({ length: u.max }, (_, i) => h('span', { class: i < u.lvl ? 'on' : '' }))),
       h('div', { class: 'kv' },
@@ -409,7 +400,7 @@ function faultModal(app: App, id: FaultId): void {
   };
   app.showModal({
     title: f.name,
-    icon: '⚠',
+    icon: '⚠︎',
     tone: 'bad',
     body: h('div', null,
       h('p', null, h('b', null, 'Efeito enquanto não for consertado: '), f.effect),
@@ -442,7 +433,7 @@ function upgradeModal(app: App, id: UpgradeId): void {
   // O reator também permite a sobrecarga de emergência.
   if (id === 'tanque' && s.energy < 15) {
     extra.push(h('div', { class: 'card warn-card' },
-      h('b', null, '⚠ Energia crítica'),
+      h('b', null, '⚠︎ Energia crítica'),
       h('p', { class: 'small' }, 'Você pode sobrecarregar o núcleo convertendo parte do casco em energia.'),
     ));
   }
@@ -493,8 +484,8 @@ function upgradeModal(app: App, id: UpgradeId): void {
         },
       ...(id === 'robo' && u.lvl > 0 && g.robotSlots() > 0
         ? g.robotTargets().map((p) => ({
-          label: `🤖 Enviar para ${p.name}`,
-          sub: `${KIND_INFO[p.kind].label} · ~${p.kind === 'lava' || p.kind === 'arido' ? '12–18' : '9–15'} materiais · não gasta seus pousos${p.dilation ? ` · ⏳ custa ~${String(Math.round(p.dilation * 8) / 10).replace('.', ',')} anos na Terra` : ''}`,
+          label: `⚙︎ Enviar para ${p.name}`,
+          sub: `${KIND_INFO[p.kind].label} · ~${p.kind === 'lava' || p.kind === 'arido' ? '12–18' : '9–15'} materiais · não gasta seus pousos${p.dilation ? ` · ⧗ custa ~${String(Math.round(p.dilation * 8) / 10).replace('.', ',')} anos na Terra` : ''}`,
           onClick: () => {
             app.runRobot(false, [p.index]);
             // ainda sobra viagem? reabre a bancada para escolher o próximo
@@ -513,7 +504,7 @@ function upgradeModal(app: App, id: UpgradeId): void {
             s.robotAuto = !s.robotAuto;
             g.changed();
             audio.click();
-            app.toast(s.robotAuto ? '🤖 Robô em modo automático.' : '🤖 Robô aguardando suas ordens.', 'info');
+            app.toast(s.robotAuto ? '⚙︎ Robô em modo automático.' : '⚙︎ Robô aguardando suas ordens.', 'info');
             setTimeout(() => upgradeModal(app, 'robo'), 60);
           },
         }
@@ -526,6 +517,20 @@ function upgradeModal(app: App, id: UpgradeId): void {
         : null,
       { label: 'Voltar' },
     ].filter(Boolean) as Parameters<App['showModal']>[0]['buttons'],
+  });
+}
+
+/** Abre o terminal de status: funciona de qualquer lugar (botão no HUD ou estação). */
+export function openStatusTerminal(app: App): void {
+  app.showModal({
+    title: 'Terminal de status',
+    icon: '▤',
+    wide: true,
+    body: statusBody(app),
+    buttons: [
+      { label: 'Diário de bordo', onClick: () => app.setTab('diario') },
+      { label: 'Fechar', primary: true },
+    ],
   });
 }
 
@@ -548,7 +553,7 @@ function statusBody(app: App): HTMLElement {
       statBox('Assinatura', `${Math.round(s.visibility)}`, g.visibilityLabel()),
     ),
     s.faults.length > 0 && h('div', { class: 'card danger-card', style: 'margin-top:12px' },
-      h('b', null, '⚠ Avarias ativas'),
+      h('b', null, '⚠︎ Avarias ativas'),
       s.faults.map((f) => h('p', { class: 'small' }, `${FAULTS[f].icon} ${FAULTS[f].name} (${FAULTS[f].where}): ${FAULTS[f].effect}`)),
     ),
     h('h4', { style: 'margin-top:16px' }, 'Sistemas instalados'),
@@ -586,11 +591,11 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
     if (!g.canMine(p)) return { p, ok: false, why: 'Condições extremas: o módulo não aguenta' };
     if (left <= 0) return { p, ok: false, why: 'Depósitos acessíveis esgotados' };
     const suit = g.suitCheck(p);
-    if (!suit.ok) return { p, ok: false, why: `🌡 ${suit.why}` };
+    if (!suit.ok) return { p, ok: false, why: `℃ ${suit.why}` };
     const tired = g.landStamina(p);
     if (g.state.stamina < tired) return { p, ok: false, why: `Exausto: precisa de ${tired} de disposição (tem ${Math.floor(g.state.stamina)}). Salte para descansar.` };
     if (g.state.energy < LANDING_COST) return { p, ok: false, why: `Energia insuficiente (${LANDING_COST})` };
-    return { p, ok: true, why: `${left}/${LANDINGS} pousos · −${tired} disposição · ${Math.round(p.tempC)} °C${g.planetDark(p) > 0.5 ? ' · 🌑 escuro' : ''}` };
+    return { p, ok: true, why: `${left}/${LANDINGS} pousos · −${tired} disposição · ${Math.round(p.tempC)} °C${g.planetDark(p) > 0.5 ? ' · ● escuro' : ''}` };
   });
 }
 
@@ -676,7 +681,7 @@ function landerModal(app: App): void {
   }
   app.showModal({
     title: 'Módulo de pouso',
-    icon: '🚀',
+    icon: '▲',
     body: h('div', null,
       h('p', null, 'Escolha um planeta. Na superfície, ande até os depósitos de minério e extraia cada um. Depois volte ao módulo para decolar.'),
       h('p', { class: 'tiny muted' }, 'Gigantes gasosos e cinturões continuam sendo explorados de longe, pela aba Sistema.'),
@@ -685,7 +690,7 @@ function landerModal(app: App): void {
     buttons: [
       ...list.map(({ p, ok, why }) => ({
         label: `${p.name} · ${KIND_INFO[p.kind].label}`,
-        sub: ok ? `${why} · ${fmt(p.gravity, 2)} g · ${ATM_LABEL[p.atm]}${p.radiation >= 2 ? ' · ☢ radiação' : ''}${terrain(app, p)}${resHint(app, p)}` : why,
+        sub: ok ? `${why} · ${fmt(p.gravity, 2)} g · ${ATM_LABEL[p.atm]}${p.radiation >= 2 ? ' · ☢︎ radiação' : ''}${terrain(app, p)}${resHint(app, p)}` : why,
         disabled: !ok,
         onClick: () => {
           const r = g.land(p.index);
@@ -705,24 +710,24 @@ function landerModal(app: App): void {
             }
             app.showModal({
               title: info.challengeName || (info.ruins ? 'Ruínas alienígenas' : `Superfície de ${p.name}`),
-              icon: info.aliens > 0 ? '👾' : info.challenge === 'none' ? '🪐' : '⚠',
+              icon: info.aliens > 0 ? '◬' : info.challenge === 'none' ? '♄' : '⚠︎',
               tone: info.challenge === 'none' && !info.aliens ? 'neutral' : 'bad',
               body: h('div', null,
                 h('p', null, CHALLENGE_HINT[info.challenge]),
                 info.aliens > 0 && h('div', { class: 'card danger-card' },
-                  h('b', null, '👾 Movimento detectado'),
+                  h('b', null, '◬ Movimento detectado'),
                   h('p', { class: 'small' }, 'Os sensores do módulo captaram algo grande se movendo perto dos depósitos. Fique fora do cone de visão, use as rochas como cobertura e, se for visto, corre (Shift). Eles não se aproximam do módulo.'),
                 ),
                 info.thermal > 0 && h('div', { class: 'card warn-card' },
-                  h('b', null, info.tempC > 0 ? `🌡 Calor extremo: ${Math.round(info.tempC)} °C` : `🥶 Frio extremo: ${Math.round(info.tempC)} °C`),
+                  h('b', null, info.tempC > 0 ? `℃ Calor extremo: ${Math.round(info.tempC)} °C` : `❄︎ Frio extremo: ${Math.round(info.tempC)} °C`),
                   h('p', { class: 'small' }, `Seu traje aguenta, mas no limite: longe do módulo ele perde cerca de ${fmt(info.thermal, 1)}% por segundo. Planeje a rota, ou melhore o traje no armário da eclusa.`),
                 ),
                 info.dark > 0.5 && h('div', { class: 'card' },
-                  h('b', null, '🌑 Planeta escuro'),
+                  h('b', null, '● Planeta escuro'),
                   h('p', { class: 'small' }, 'Tão longe da estrela que a luz mal chega. A lanterna do capacete ilumina só alguns metros à frente.'),
                 ),
                 info.dilation && h('div', { class: 'card warn-card' },
-                  h('b', null, '⏳ Dilatação temporal'),
+                  h('b', null, '⧗ Dilatação temporal'),
                   h('p', { class: 'small' }, `Este planeta está fundo no poço gravitacional do buraco negro. Cada minuto que você passa aqui equivale a ${String(info.dilation).replace('.', ',')} anos na Terra. Os depósitos rendem muito mais, mas seja rápido.`),
                 ),
                 info.ruins && h('div', { class: 'card good-card' },
@@ -746,17 +751,17 @@ export function resHint(app: App, p: Planet): string {
   const g = app.game;
   const k = p.kind;
   const out: string[] = [];
-  if (k === 'lava' || k === 'arido') out.push('💎');
-  if (k === 'gelado' || k === 'oceanico') out.push('🧊');
+  if (k === 'lava' || k === 'arido') out.push('◇');
+  if (k === 'gelado' || k === 'oceanico') out.push('❅');
   if (g.hasRuins(p) && g.currentVisit?.scans[p.index] !== undefined) out.push('⟁ ruínas');
-  if (p.dilation) out.push(`⏳ 1 min = ${String(p.dilation).replace('.', ',')} anos na Terra`);
+  if (p.dilation) out.push(`⧗ 1 min = ${String(p.dilation).replace('.', ',')} anos na Terra`);
   return out.length ? ` · ${out.join(' ')}` : '';
 }
 
 function terrain(app: App, p: Planet): string {
   const used = app.game.currentVisit?.used[`m${p.index}`] ?? 0;
   const c = pickChallenge(p, used);
-  return c.challengeName ? ` · ⚠ ${c.challengeName}` : '';
+  return c.challengeName ? ` · ⚠︎ ${c.challengeName}` : '';
 }
 
 /** O traje chegou a zero na superfície. */
@@ -769,7 +774,7 @@ export function suitBreach(app: App): void {
   void ship.travel('in').then(() => {
     app.showModal({
       title: 'Traje rompido',
-      icon: '🆘',
+      icon: 'SOS',
       tone: 'bad',
       body: h('div', null,
         h('p', null, 'O alarme do traje dispara e o cabo de segurança do módulo puxa você de volta. A decolagem de emergência funciona, mas você passa semanas na enfermaria se recuperando.'),

@@ -1255,7 +1255,7 @@ export class ShipView {
     const locker = this.stations.find((s) => s.id === 'locker');
     const hanging = locker?.root.getObjectByName('suit');
     if (hanging) hanging.visible = !on;
-    this.suitEl.textContent = on ? '🧑‍🚀 Traje EVA vestido' : '';
+    this.suitEl.textContent = on ? '☊ Traje EVA vestido' : '';
     this.suitEl.style.display = on ? 'block' : 'none';
   }
 
@@ -1738,7 +1738,7 @@ export class ShipView {
       st.label.classList.toggle('fault', broken);
       this.setFaultFx(st, broken);
     }
-    this.alarmEl.innerHTML = s.faults.map((f) => `<div>⚠ ${f.text}</div>`).join('');
+    this.alarmEl.innerHTML = s.faults.map((f) => `<div>⚠︎ ${f.text}</div>`).join('');
     this.alarmEl.style.display = s.faults.length ? 'block' : 'none';
     const armor = s.levels.blindagem ?? 0;
     this.armorPlates.forEach((p, i) => { p.visible = i < armor * 4; });
@@ -1748,7 +1748,7 @@ export class ShipView {
       this.robot.visible = robo > 0;
       this.robotParts.forEach((parts, i) => parts.forEach((o) => { o.visible = robo > i; }));
       if (robo > 0 && !this.robotFree) this.freeRobot();
-      this.robotLabel.innerHTML = `<span>🤖</span>${s.robotName.replace(/[<>&]/g, '')}`;
+      this.robotLabel.innerHTML = `<span>⚙︎</span>${s.robotName.replace(/[<>&]/g, '')}`;
       if (this.robotSkin !== s.robotSkin) {
         this.robotSkin = s.robotSkin;
         const orange = s.robotSkin === 'laranja';
@@ -1969,7 +1969,7 @@ export class ShipView {
       const chased = this.aliens.some((al) => al.state === 'chase');
       const dil = this.surface?.dilation;
       const t = this.surface?.tempC;
-      return `${this.surface?.name ?? ''}${t !== undefined ? ` · 🌡 ${Math.round(t)} °C` : ''}${ch ? ` · ${ch}` : ''} · ${this.oresLeft} depósito(s)${dil ? ` · ⏳ 1 min aqui = ${String(dil).replace('.', ',')} anos na Terra` : ''}${chased ? ' · 👾 PERSEGUIÇÃO' : ''}`;
+      return `${this.surface?.name ?? ''}${t !== undefined ? ` · ℃ ${Math.round(t)} °C` : ''}${ch ? ` · ${ch}` : ''} · ${this.oresLeft} depósito(s)${dil ? ` · ⧗ 1 min aqui = ${String(dil).replace('.', ',')} anos na Terra` : ''}${chased ? ' · ◬ PERSEGUIÇÃO' : ''}`;
     }
     const a = this.areas.in;
     const c = Math.floor(this.pos.x - a.ox + a.W / 2);
@@ -2092,7 +2092,7 @@ export class ShipView {
       const hot = (this.surface!.tempC ?? 0) > 0;
       if (Math.floor(before / 25) !== Math.floor(this.suitHP / 25) && this.time - this.thermalWarned > 4) {
         this.thermalWarned = this.time;
-        this.hooks.notify(hot ? '🌡 O calor está sobrecarregando a refrigeração do traje.' : '🥶 O frio está vencendo os aquecedores do traje.', 'bad');
+        this.hooks.notify(hot ? '℃ O calor está sobrecarregando a refrigeração do traje.' : '❄︎ O frio está vencendo os aquecedores do traje.', 'bad');
       }
     }
     this.updateAliens(dt);
@@ -2379,7 +2379,7 @@ export class ShipView {
       const spot = () => {
         al.state = 'chase';
         al.lost = 0;
-        this.hooks.notify('👾 Um alienígena te viu! Corra (Shift) e se esconda atrás das rochas.', 'bad');
+        this.hooks.notify('◬ Um alienígena te viu! Corra (Shift) e se esconda atrás das rochas.', 'bad');
       };
       switch (al.state) {
         case 'patrol': {
@@ -2417,7 +2417,7 @@ export class ShipView {
           }
           if (d < 0.95 && al.cd <= 0) {
             al.cd = 1.3;
-            this.hurt(20, '👾 O alienígena te atacou!');
+            this.hurt(20, '◬ O alienígena te atacou!');
             const kx = (this.pos.x - al.pos.x) / (d || 1);
             const kz = (this.pos.z - al.pos.z) / (d || 1);
             for (let i = 0; i < 5; i++) {
