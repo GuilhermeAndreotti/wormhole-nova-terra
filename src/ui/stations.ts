@@ -8,6 +8,7 @@ import { STAR_INFO } from '../core/galaxy';
 import { UPGRADES, UpgradeId, upgradeDef } from '../game/upgrades';
 import { FAULTS, FaultId, RES_IDS, RES_INFO, resText } from '../game/resources';
 import { progress } from '../game/progress';
+import { Moon, MOON_INFO, MOON_BASE, STATION_ID, STATION_INFO, StationSite, ANOMALY_INFO, AnomalyKind } from '../core/destinations';
 
 /** Nome e ícone de cada estação física da nave. */
 export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; where: string }> = {
@@ -35,6 +36,10 @@ export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; w
   oreRich: { name: 'Depósito rico', icon: '◇', where: 'Superfície' },
   workbench: { name: 'Bancada de construção', icon: '⊞', where: 'Laboratório', upgrade: 'robo' },
   ruin: { name: 'Ruínas alienígenas', icon: '⟁', where: 'Superfície' },
+  crate: { name: 'Contêiner de carga', icon: '▣', where: 'Estação' },
+  crateRich: { name: 'Cofre lacrado', icon: '◆', where: 'Estação' },
+  logterm: { name: 'Terminal de registros', icon: '≡', where: 'Estação' },
+  trader: { name: 'Mercador alienígena', icon: '⇄', where: 'Estação' },
 };
 
 const UPGRADE_STATION = Object.fromEntries(
@@ -99,9 +104,19 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
     case 'hatch': return { ...base, sub: 'Voltar para dentro da nave', ok: true };
     case 'lander': {
       if (!app.shipView?.suit) return { ...base, sub: 'Requer traje EVA (armário ao lado)', ok: false };
-      const n2 = landable(app).filter((x) => x.ok).length;
-      return { ...base, sub: n2 ? `Descer para minerar · ${n2} planeta(s) disponível(is)` : 'Nenhum planeta para pousar aqui', ok: n2 > 0 };
+      const n2 = landable(app).filter((x) => x.ok).length + (stationOk(app).ok ? 1 : 0);
+      return { ...base, sub: n2 ? `Descer ou acoplar · ${n2} destino(s) disponível(is)` : 'Nenhum destino ao alcance aqui', ok: n2 > 0 };
     }
+    case 'crate':
+    case 'crateRich':
+      if (app.shipView?.oreMined(n)) return { ...base, name: 'Vazio', sub: 'Já aberto', ok: false };
+      return { ...base, sub: id === 'crateRich' ? 'Abrir o cofre · materiais e recursos raros' : 'Forçar a trava · materiais', ok: true };
+    case 'logterm': {
+      const farol = g.currentSystem?.station?.kind === 'farol';
+      const done = !!s.visited[s.starId ?? -1]?.used.sl;
+      return { ...base, name: farol ? 'Núcleo do farol' : base.name, sub: done ? 'Já decifrado' : farol ? 'Decifrar o núcleo · pista precisa' : 'Ler os registros · pista sobre a Nova Terra', ok: !done };
+    }
+    case 'trader': return { ...base, sub: 'Trocar materiais por energia, reparos e recursos', ok: true };
     case 'liftoff': return { ...base, sub: 'Decolar de volta para a Aurora', ok: true };
     case 'ore':
     case 'oreRich':
@@ -139,6 +154,7 @@ export function shipSyncData(app: App): ShipSync {
       const k = planetLook(p);
       return { c1: k.c1, c2: k.c2, size: p.size, gas: p.gas, rings: p.rings };
     }),
+    anomalyColor: g.currentSystem?.anomaly ? ANOMALY_INFO[g.currentSystem.anomaly.kind].color : null,
   };
 }
 
@@ -226,6 +242,37 @@ export function useStation(app: App, id: StationId, n = 0): void {
       });
       return;
     }
+    case 'crate':
+    case 'crateRich': {
+      if (ship.oreMined(n)) return app.toast('Este contêiner já está vazio.', 'info');
+      void ship.doWork(1.8, id === 'crateRich' ? 'Abrindo o cofre…' : 'Forçando a trava…').then(() => {
+        app.act(() => g.lootCrate(id === 'crateRich'), 'success');
+        ship.markOre(n);
+        if (ship.oresLeft === 0) app.toast('Nada mais para levar. Volte ao módulo para desacoplar.', 'info');
+      });
+      return;
+    }
+    case 'logterm': {
+      const farol = g.currentSystem?.station?.kind === 'farol';
+      void ship.doWork(3, farol ? 'Decifrando o núcleo…' : 'Recuperando os registros…').then(() => {
+        const r = g.stationLog();
+        if (!r.ok) return app.toast(r.msg, 'info');
+        audio.success();
+        app.showModal({
+          title: farol ? 'Núcleo do farol' : 'Registros da estação',
+          icon: farol ? '✧' : '≡',
+          tone: 'good',
+          body: h('div', null,
+            h('p', null, r.text),
+            h('div', { class: 'chips' }, h('span', { class: 'chip' }, `+${r.liga} ◆ liga alienígena`), h('span', { class: 'chip' }, 'Pista no mapa')),
+          ),
+          buttons: [{ label: 'Ver no mapa', onClick: () => app.setTab('mapa') }, { label: 'Continuar', primary: true }],
+        });
+      });
+      return;
+    }
+    case 'trader':
+      return traderModal(app);
     case 'ruin': {
       if (ship.ruinExplored) return app.toast('Você já estudou estas ruínas.', 'info');
       const idx = app.landedPlanet;
@@ -591,7 +638,7 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
   const g = app.game;
   const sys = g.currentSystem;
   if (!sys) return [];
-  return sys.planets.filter((p) => !p.gas && p.special !== 'terra').map((p) => {
+  return [...sys.planets.filter((p) => !p.gas && p.special !== 'terra'), ...(sys.moons ?? [])].map((p) => {
     const left = g.usesLeft(`m${p.index}`, LANDINGS);
     if (!g.canMine(p)) return { p, ok: false, why: 'Condições extremas: o módulo não aguenta' };
     if (left <= 0) return { p, ok: false, why: 'Depósitos acessíveis esgotados' };
@@ -606,6 +653,8 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
 
 function surfaceInfo(app: App, p: Planet): SurfaceInfo {
   const k = planetLook(p);
+  const moon = p.index >= MOON_BASE ? (p as Moon) : null;
+  const parent = moon ? app.game.currentSystem?.planets[moon.parent] : undefined;
   const thin = p.atm === 'nenhuma' || p.atm === 'tenue' || p.pressure < 0.05;
   const SKY: Partial<Record<Planet['atm'], string>> = { n2o2: '#7fb0e8', co2: '#d9a070', toxica: '#c9c45a', metano: '#d99a50' };
   const used = app.game.currentVisit?.used[`m${p.index}`] ?? 0;
@@ -618,10 +667,11 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
     gravity: p.gravity,
     hot: p.kind === 'lava',
     deposits: DEPOSITS,
-    ...pickChallenge(p, used),
-    aliens: pickAliens(p, used),
-    species: alienSpecies(p),
-    biome: pickBiome(p),
+    ...(moon ? moonChallenge(moon, used) : pickChallenge(p, used)),
+    aliens: moon ? moonAliens(moon, used) : pickAliens(p, used),
+    species: moon ? (moon.trait === 'nevoa' ? 'medusa' : 'serpente') : alienSpecies(p),
+    biome: moon ? MOON_BIOME[moon.trait] : pickBiome(p),
+    parentPlanet: parent ? (() => { const pk = planetLook(parent); return { c1: pk.c1, c2: pk.c2, size: parent.size, gas: parent.gas, rings: parent.rings }; })() : undefined,
     ruins: app.game.hasRuins(p),
     dilation: p.dilation,
     tempC: p.tempC,
@@ -640,6 +690,58 @@ function pickAliens(p: Planet, used: number): number {
   if (!hasLife) return 0;
   const roll = ((Math.imul(p.seed + used * 131, 3266489917) >>> 0) / 4294967296);
   return roll < 0.55 ? (roll < 0.14 ? 2 : 1) : 0;
+}
+
+const MOON_BIOME: Record<Moon['trait'], Biome | undefined> = {
+  criovulcanica: 'gelo', vulcanica: 'enxofre', oceano: 'gelo', poeira: undefined, travada: 'obsidiana', cristalina: 'cristais', nevoa: 'mesas',
+};
+
+/** Luas: o desafio vem do tipo de lua. */
+function moonChallenge(m: Moon, used: number): { challenge: Challenge; challengeName: string; liquid?: Liquid } {
+  const roll = (((m.seed + used * 977) * 2654435761) >>> 0) / 4294967296;
+  const meteors = { challenge: 'meteors' as const, challengeName: 'Chuva de meteoros' };
+  const none = { challenge: 'none' as const, challengeName: '' };
+  const mountain = { challenge: 'mountain' as const, challengeName: 'Montanha' };
+  switch (m.trait) {
+    case 'criovulcanica': return roll < 0.7 ? { challenge: 'geysers', challengeName: 'Criovulcões', liquid: 'water' } : { challenge: 'ice', challengeName: 'Fendas no gelo' };
+    case 'vulcanica': return roll < 0.5 ? { challenge: 'river', challengeName: 'Rio de lava', liquid: 'lava' } : roll < 0.85 ? { challenge: 'geysers', challengeName: 'Vulcões de enxofre', liquid: 'lava' } : meteors;
+    case 'oceano': return roll < 0.7 ? { challenge: 'ice', challengeName: 'Fendas sobre o oceano' } : { challenge: 'geysers', challengeName: 'Plumas de água', liquid: 'water' };
+    case 'poeira': return roll < 0.65 ? meteors : roll < 0.85 ? mountain : none;
+    case 'travada': return roll < 0.5 ? mountain : roll < 0.8 ? meteors : none;
+    case 'cristalina': return roll < 0.5 ? none : roll < 0.8 ? meteors : mountain;
+    case 'nevoa': return roll < 0.55 ? { challenge: 'storm', challengeName: 'Tempestade de fuligem' } : roll < 0.85 ? { challenge: 'river', challengeName: 'Rio de metano', liquid: 'water' } : none;
+  }
+}
+
+/** Raramente algo vive sob o gelo ou na névoa. */
+function moonAliens(m: Moon, used: number): number {
+  if (m.trait !== 'oceano' && m.trait !== 'nevoa') return 0;
+  const life = ((Math.imul(m.seed, 2246822519) >>> 0) / 4294967296) < 0.3;
+  if (!life) return 0;
+  return ((Math.imul(m.seed + used * 131, 3266489917) >>> 0) / 4294967296) < 0.6 ? 1 : 0;
+}
+
+/** Superfície "falsa" de uma estação: corredores, contêineres e (às vezes) drones. */
+function stationSurface(st: StationSite): SurfaceInfo {
+  return {
+    name: st.name, seed: st.seed, ground: '#5a6070', ground2: '#2a2e3a', sky: null,
+    gravity: st.kind === 'posto' ? 1 : 0.75, hot: false, deposits: st.kind === 'posto' ? 2 : 4,
+    challenge: 'none', challengeName: '',
+    aliens: st.kind === 'abandonada' ? 1 + (st.seed % 2) : st.kind === 'farol' ? 2 : 0,
+    species: st.kind === 'farol' ? 'sentinela' : 'drone', ruins: false,
+    tempC: st.kind === 'abandonada' ? -40 : 20, thermal: st.kind === 'abandonada' ? 0.25 : 0,
+    dark: st.kind === 'abandonada' ? 0.75 : st.kind === 'farol' ? 0.35 : 0, station: st.kind,
+  };
+}
+
+function stationOk(app: App): { st: StationSite | null; ok: boolean; why: string } {
+  const g = app.game;
+  const st = g.currentSystem?.station ?? null;
+  if (!st) return { st, ok: false, why: '' };
+  if (g.usesLeft('st', 1) <= 0) return { st, ok: false, why: 'Já explorada nesta visita' };
+  if (g.state.energy < LANDING_COST) return { st, ok: false, why: `Energia insuficiente (${LANDING_COST})` };
+  if (g.state.stamina < 8) return { st, ok: false, why: 'Exausto: salte para descansar' };
+  return { st, ok: true, why: `Acoplar · ${LANDING_COST} energia · −8 disposição` };
 }
 
 /** Cada tipo de mundo tem sua própria espécie nativa. */
@@ -718,73 +820,238 @@ function landerModal(app: App): void {
     return;
   }
   const list = landable(app);
-  if (!list.length) {
-    app.toast(g.currentSystem ? 'Não há planetas rochosos neste sistema.' : 'Não há planetas aqui no vazio.', 'info');
+  const sta = stationOk(app);
+  if (!list.length && !sta.st) {
+    app.toast(g.currentSystem ? 'Não há onde pousar neste sistema.' : 'Não há planetas aqui no vazio.', 'info');
     return;
   }
+  const bodyLabel = (p: Planet) => (p.index >= MOON_BASE ? MOON_INFO[(p as Moon).trait].label : KIND_INFO[p.kind].label);
   app.showModal({
     title: 'Módulo de pouso',
     icon: '▲',
     body: h('div', null,
-      h('p', null, 'Escolha um planeta. Na superfície, ande até os depósitos de minério e extraia cada um. Depois volte ao módulo para decolar.'),
-      h('p', { class: 'tiny muted' }, 'Gigantes gasosos e cinturões continuam sendo explorados de longe, pela aba Sistema.'),
+      h('p', null, 'Escolha um destino: planetas, luas ou a estação do sistema. Na superfície, ande até os depósitos e extraia cada um; depois volte ao módulo para decolar.'),
+      h('p', { class: 'tiny muted' }, 'Gigantes gasosos, cinturões e anomalias são explorados de longe, pela aba Sistema.'),
     ),
     choices: true,
     buttons: [
       ...list.map(({ p, ok, why }) => ({
-        label: `${p.name} · ${KIND_INFO[p.kind].label}`,
+        label: `${p.name} · ${bodyLabel(p)}`,
         sub: ok ? `${why} · ${fmt(p.gravity, 2)} g · ${ATM_LABEL[p.atm]}${p.radiation >= 2 ? ' · ☢︎ radiação' : ''}${terrain(app, p)}${resHint(app, p)}` : why,
         disabled: !ok,
+        onClick: () => descend(app, p),
+      })),
+      ...(sta.st ? [{
+        label: `${sta.st.name} · ${STATION_INFO[sta.st.kind].label}`,
+        sub: sta.why,
+        disabled: !sta.ok,
+        onClick: () => dockStation(app, sta.st!),
+      }] : []),
+      { label: 'Voltar' },
+    ],
+  });
+}
+
+function descend(app: App, p: Planet): void {
+  const g = app.game;
+  const ship = app.shipView!;
+  const r = g.land(p.index);
+  if (!r.ok) {
+    audio.alert();
+    app.toast(r.msg, 'bad');
+    return;
+  }
+  audio.jump(1.2);
+  app.landedPlanet = p.index;
+  app.toast(`Descendo para ${p.name}…`, 'info');
+  const info = surfaceInfo(app, p);
+  const moon = p.index >= MOON_BASE ? (p as Moon) : null;
+  void ship.land(info).then(() => {
+    if (info.aliens > 0) {
+      progress.discover('ev:vida');
+      progress.check(g);
+    }
+    app.showModal({
+      title: info.challengeName || (info.ruins ? 'Ruínas alienígenas' : `Superfície de ${p.name}`),
+      icon: info.aliens > 0 ? '◬' : info.challenge === 'none' ? '♄' : '⚠︎',
+      tone: info.challenge === 'none' && !info.aliens ? 'neutral' : 'bad',
+      body: h('div', null,
+        moon && h('div', { class: 'card' },
+          h('b', null, `${MOON_INFO[moon.trait].icon} ${MOON_INFO[moon.trait].label} · ${fmt(moon.gravity, 2)} g`),
+          h('p', { class: 'small' }, MOON_INFO[moon.trait].desc),
+        ),
+        h('p', null, CHALLENGE_HINT[info.challenge]),
+        info.aliens > 0 && h('div', { class: 'card danger-card' },
+          h('b', null, '◬ Movimento detectado'),
+          h('p', { class: 'small' }, 'Os sensores do módulo captaram algo grande se movendo perto dos depósitos. Fique fora do cone de visão, use as rochas como cobertura e, se for visto, corre (Shift). Eles não se aproximam do módulo.'),
+        ),
+        info.thermal > 0 && h('div', { class: 'card warn-card' },
+          h('b', null, info.tempC > 0 ? `℃ Calor extremo: ${Math.round(info.tempC)} °C` : `❄︎ Frio extremo: ${Math.round(info.tempC)} °C`),
+          h('p', { class: 'small' }, `Seu traje aguenta, mas no limite: longe do módulo ele perde cerca de ${fmt(info.thermal, 1)}% por segundo. Planeje a rota, ou melhore o traje no armário da eclusa.`),
+        ),
+        info.dark > 0.5 && h('div', { class: 'card' },
+          h('b', null, '● Planeta escuro'),
+          h('p', { class: 'small' }, 'Tão longe da estrela que a luz mal chega. A lanterna do capacete ilumina só alguns metros à frente.'),
+        ),
+        info.dilation && h('div', { class: 'card warn-card' },
+          h('b', null, '⧗ Dilatação temporal'),
+          h('p', { class: 'small' }, `Este planeta está fundo no poço gravitacional do buraco negro. Cada minuto que você passa aqui equivale a ${String(info.dilation).replace('.', ',')} anos na Terra. Os depósitos rendem muito mais, mas seja rápido.`),
+        ),
+        info.ruins && h('div', { class: 'card good-card' },
+          h('b', null, '⟁ Estruturas artificiais'),
+          h('p', { class: 'small' }, 'O radar do módulo encontrou ruínas alienígenas nesta área. Procure o monólito que brilha em roxo e estude-o: pode haver liga alienígena e pistas da Nova Terra.'),
+        ),
+        h('p', { class: 'tiny muted' }, 'A barra do traje aparece no canto. Ela recarrega perto do módulo de pouso. Se chegar a zero, o resgate de emergência leva você de volta à nave.'),
+      ),
+      buttons: [{ label: 'Entendi', primary: true }],
+    });
+  });
+}
+
+function dockStation(app: App, st: StationSite): void {
+  const g = app.game;
+  const ship = app.shipView!;
+  const r = g.dock();
+  if (!r.ok) {
+    audio.alert();
+    app.toast(r.msg, 'bad');
+    return;
+  }
+  audio.jump(1);
+  app.landedPlanet = STATION_ID;
+  app.toast(`Manobrando até a ${st.name}…`, 'info');
+  const info = stationSurface(st);
+  void ship.land(info).then(() => {
+    const hints: Record<StationSite['kind'], string> = {
+      abandonada: 'Sem energia: só a lanterna do capacete e algumas luzes de emergência. Abra os contêineres, evite as áreas verdes (vazamento de radiação) e fique longe do olho vermelho dos drones. O terminal de registros pode contar o que houve aqui.',
+      posto: 'Luzes acesas e gravidade artificial. Ninguém vai te atacar: o mercador fica na sala central, ao lado da eclusa. Alguns contêineres de cortesia estão espalhados pelas salas.',
+      farol: 'Paredes de cristal que zumbem baixinho. Sentinelas flutuam pelos corredores, e o núcleo do farol fica na sala mais distante.',
+    };
+    app.showModal({
+      title: st.name,
+      icon: STATION_INFO[st.kind].icon,
+      tone: st.kind === 'posto' ? 'good' : 'bad',
+      body: h('div', null,
+        h('p', null, STATION_INFO[st.kind].desc),
+        h('div', { class: st.kind === 'posto' ? 'card good-card' : 'card warn-card' }, h('p', { class: 'small' }, hints[st.kind])),
+        h('p', { class: 'tiny muted' }, 'A barra do traje recarrega perto do módulo. Volte a ele para desacoplar.'),
+      ),
+      buttons: [{ label: 'Entendi', primary: true }],
+    });
+  });
+}
+
+function traderModal(app: App): void {
+  const g = app.game;
+  const s = g.state;
+  const st = g.currentSystem?.station;
+  const trade = (id: Parameters<typeof g.trade>[0]) => () => {
+    const r = g.trade(id);
+    if (r.ok) { audio.success(); app.toast(r.msg, 'good'); } else { audio.alert(); app.toast(r.msg, 'bad'); }
+  };
+  app.showModal({
+    title: 'Mercador alienígena',
+    icon: '⇄',
+    body: h('div', null,
+      h('p', null, 'Uma figura alta, envolta em tecido metálico, inclina a cabeça. Um holograma mostra o que ela aceita em troca de quê.'),
+      h('p', { class: 'tiny muted' }, `Você tem ${s.materials} materiais · ${s.res.cristal} ◇ · ${s.res.gelo} ❅ · ${s.res.liga} ◆`),
+    ),
+    choices: true,
+    buttons: [
+      { label: '+18 energia', sub: '8 materiais', disabled: s.materials < 8 || s.energy >= g.energyMax, onClick: trade('energia') },
+      { label: 'Reparo de casco (+30%)', sub: '10 materiais', disabled: s.materials < 10 || s.hull >= 100, onClick: trade('casco') },
+      { label: '+2 ◇ cristais', sub: '12 materiais', disabled: s.materials < 12, onClick: trade('cristal') },
+      { label: '+1 ◆ liga alienígena', sub: '2 ◇ cristais + 2 ❅ gelo', disabled: s.res.cristal < 2 || s.res.gelo < 2, onClick: trade('liga') },
+      { label: 'Mapa estelar', sub: g.currentVisit?.used.tm ? 'Esgotado' : '20 materiais · uma região onde a Nova Terra pode estar', disabled: !!g.currentVisit?.used.tm || s.materials < 20, onClick: trade('mapa') },
+      { label: st ? `Sair do ${st.name}` : 'Voltar' },
+    ],
+  });
+}
+
+/** Detalhes de uma lua (aberto pela aba Sistema). */
+export function moonModal(app: App, m: Moon): void {
+  const g = app.game;
+  const parent = g.currentSystem?.planets[m.parent];
+  const info = MOON_INFO[m.trait];
+  const left = g.usesLeft(`m${m.index}`, LANDINGS);
+  app.showModal({
+    title: m.name,
+    icon: info.icon,
+    body: h('div', null,
+      h('p', { class: 'small muted' }, `${info.label}${parent ? ` · orbita ${parent.name}` : ''}`),
+      h('p', null, info.desc),
+      h('div', { class: 'kv' },
+        h('span', null, 'Gravidade'), h('b', null, `${fmt(m.gravity, 2)} g`),
+        h('span', null, 'Temperatura'), h('b', null, `${Math.round(m.tempC)} °C`),
+        h('span', null, 'Atmosfera'), h('b', null, ATM_LABEL[m.atm]),
+        h('span', null, 'Pousos restantes'), h('b', null, `${left}/${LANDINGS}`),
+      ),
+    ),
+    buttons: [
+      { label: 'Voltar' },
+      { label: 'Ir ao módulo de pouso', primary: true, onClick: () => { app.setTab('nave'); app.toast(`Vista o traje e embarque no módulo de pouso para descer em ${m.name}.`, 'info'); } },
+    ],
+  });
+}
+
+export function stationModal(app: App, st: StationSite): void {
+  const g = app.game;
+  const ok = stationOk(app);
+  app.showModal({
+    title: st.name,
+    icon: STATION_INFO[st.kind].icon,
+    body: h('div', null,
+      h('p', { class: 'small muted' }, STATION_INFO[st.kind].label),
+      h('p', null, STATION_INFO[st.kind].desc),
+      !ok.ok && ok.why && h('p', { class: 'tiny muted' }, ok.why),
+    ),
+    buttons: [
+      { label: 'Voltar' },
+      { label: 'Ir ao módulo de pouso', primary: true, disabled: g.usesLeft('st', 1) <= 0, onClick: () => { app.setTab('nave'); app.toast(`Vista o traje e embarque no módulo de pouso para acoplar na ${st.name}.`, 'info'); } },
+    ],
+  });
+}
+
+const ANOMALY_CHOICES: Record<AnomalyKind, [string, string, string][]> = {
+  fenda: [['atravessar', 'Atravessar a fenda', '50%: −3 anos de idade · 50%: +3 anos e +1,5 ano na Terra'], ['cristais', 'Raspar a borda', '+2–3 ◇ cristais · casco −8%']],
+  nuvem: [['atravessar', 'Atravessar a nuvem', '+3–5 ◇ · +8 energia · casco −10 a −16%'], ['amostra', 'Coletar pela borda', '+1 ◇ · sem risco']],
+  sinal: [['decodificar', 'Decodificar o sinal', '3 energia · pode ser um mapa… ou uma isca']],
+  geracional: [['suprimentos', 'Recuperar suprimentos', '+15–25 materiais · +2 ❅ gelo'], ['acordar', 'Acordar o sobrevivente', 'Uma direção precisa · ~2 meses']],
+  dyson: [['acoplar', 'Acoplar aos painéis', 'Energia cheia · +1 ◆ · assinatura +8 · ~4 meses']],
+  lente: [['observar', 'Observar pela lente', '~6 meses · pista (precisa se tiver telescópio)']],
+};
+
+export function anomalyModal(app: App): void {
+  const g = app.game;
+  const an = g.currentSystem?.anomaly;
+  if (!an) return;
+  const info = ANOMALY_INFO[an.kind];
+  const done = !!g.currentVisit?.used.an;
+  app.showModal({
+    title: info.label,
+    icon: info.icon,
+    body: h('div', null,
+      h('p', null, info.desc),
+      done && h('p', { class: 'tiny muted' }, 'Você já investigou esta anomalia nesta visita.'),
+    ),
+    choices: true,
+    buttons: [
+      ...ANOMALY_CHOICES[an.kind].map(([id, label, sub]) => ({
+        label, sub, disabled: done,
         onClick: () => {
-          const r = g.land(p.index);
-          if (!r.ok) {
-            audio.alert();
-            app.toast(r.msg, 'bad');
-            return;
-          }
-          audio.jump(1.2);
-          app.landedPlanet = p.index;
-          app.toast(`Descendo para ${p.name}…`, 'info');
-          const info = surfaceInfo(app, p);
-          void ship.land(info).then(() => {
-            if (info.aliens > 0) {
-              progress.discover('ev:vida');
-              progress.check(g);
-            }
-            app.showModal({
-              title: info.challengeName || (info.ruins ? 'Ruínas alienígenas' : `Superfície de ${p.name}`),
-              icon: info.aliens > 0 ? '◬' : info.challenge === 'none' ? '♄' : '⚠︎',
-              tone: info.challenge === 'none' && !info.aliens ? 'neutral' : 'bad',
-              body: h('div', null,
-                h('p', null, CHALLENGE_HINT[info.challenge]),
-                info.aliens > 0 && h('div', { class: 'card danger-card' },
-                  h('b', null, '◬ Movimento detectado'),
-                  h('p', { class: 'small' }, 'Os sensores do módulo captaram algo grande se movendo perto dos depósitos. Fique fora do cone de visão, use as rochas como cobertura e, se for visto, corre (Shift). Eles não se aproximam do módulo.'),
-                ),
-                info.thermal > 0 && h('div', { class: 'card warn-card' },
-                  h('b', null, info.tempC > 0 ? `℃ Calor extremo: ${Math.round(info.tempC)} °C` : `❄︎ Frio extremo: ${Math.round(info.tempC)} °C`),
-                  h('p', { class: 'small' }, `Seu traje aguenta, mas no limite: longe do módulo ele perde cerca de ${fmt(info.thermal, 1)}% por segundo. Planeje a rota, ou melhore o traje no armário da eclusa.`),
-                ),
-                info.dark > 0.5 && h('div', { class: 'card' },
-                  h('b', null, '● Planeta escuro'),
-                  h('p', { class: 'small' }, 'Tão longe da estrela que a luz mal chega. A lanterna do capacete ilumina só alguns metros à frente.'),
-                ),
-                info.dilation && h('div', { class: 'card warn-card' },
-                  h('b', null, '⧗ Dilatação temporal'),
-                  h('p', { class: 'small' }, `Este planeta está fundo no poço gravitacional do buraco negro. Cada minuto que você passa aqui equivale a ${String(info.dilation).replace('.', ',')} anos na Terra. Os depósitos rendem muito mais, mas seja rápido.`),
-                ),
-                info.ruins && h('div', { class: 'card good-card' },
-                  h('b', null, '⟁ Estruturas artificiais'),
-                  h('p', { class: 'small' }, 'O radar do módulo encontrou ruínas alienígenas nesta área. Procure o monólito que brilha em roxo e estude-o: pode haver liga alienígena e pistas da Nova Terra.'),
-                ),
-                h('p', { class: 'tiny muted' }, 'A barra do traje aparece no canto. Ela recarrega perto do módulo de pouso. Se chegar a zero, o resgate de emergência leva você de volta à nave.'),
-              ),
-              buttons: [{ label: 'Entendi', primary: true }],
-            });
+          const r = g.anomaly(id);
+          if (!r.ok) { audio.alert(); app.toast(r.msg, 'bad'); return; }
+          audio.success();
+          app.showModal({
+            title: info.label,
+            icon: info.icon,
+            tone: 'neutral',
+            body: h('div', null, h('p', null, r.text), h('div', { class: 'chips' }, h('span', { class: 'chip' }, r.msg))),
+            buttons: r.clue ? [{ label: 'Ver no mapa', onClick: () => app.setTab('mapa') }, { label: 'Continuar', primary: true }] : [{ label: 'Continuar', primary: true }],
           });
         },
       })),
-      { label: 'Voltar' },
+      { label: 'Deixar para depois' },
     ],
   });
 }
@@ -803,7 +1070,7 @@ export function resHint(app: App, p: Planet): string {
 
 function terrain(app: App, p: Planet): string {
   const used = app.game.currentVisit?.used[`m${p.index}`] ?? 0;
-  const c = pickChallenge(p, used);
+  const c = p.index >= MOON_BASE ? moonChallenge(p as Moon, used) : pickChallenge(p, used);
   return c.challengeName ? ` · ⚠︎ ${c.challengeName}` : '';
 }
 

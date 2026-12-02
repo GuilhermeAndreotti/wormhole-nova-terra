@@ -2,6 +2,7 @@ import { RNG, hash32, clamp } from './rng';
 import { Galaxy, Star, STAR_INFO } from './galaxy';
 import { habitability } from './habitability';
 import { SOLAR_SYSTEM, PlanetSpec } from './realStars';
+import type { Moon, StationSite, AnomalySite } from './destinations';
 
 export type PlanetKind =
   | 'gasoso' | 'gelo_gigante' | 'lava' | 'deserto' | 'oceanico'
@@ -76,6 +77,10 @@ export interface StarSystem {
   beltIndex: number;
   hz: [number, number];
   luminosity: number;
+  /** Destinos extras (preenchidos por addDestinations). */
+  moons?: Moon[];
+  station?: StationSite | null;
+  anomaly?: AnomalySite | null;
 }
 
 const LETTERS = 'bcdefghijk';

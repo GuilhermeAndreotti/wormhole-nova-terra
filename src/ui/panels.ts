@@ -7,7 +7,8 @@ import { TRANSMISSIONS } from '../game/messages';
 import { Star, STAR_INFO, STAR_ORDER, REGION_INFO, GALAXY_SIZE } from '../core/galaxy';
 import { Planet, planetLook, ATM_LABEL, RADIATION_LABEL, MAGNETIC_LABEL } from '../core/system';
 import { subscores, habitColor, ScanReading, ATTR_LABEL, AttrKey } from '../core/habitability';
-import { resHint } from './stations';
+import { resHint, moonModal, stationModal, anomalyModal } from './stations';
+import { MOON_INFO, STATION_INFO, ANOMALY_INFO } from '../core/destinations';
 
 const bar = (v: number, color: string) => h('div', { class: 'mini-bar' }, h('span', { style: `width:${Math.round(v * 100)}%;background:${color}` }));
 const subColor = (v: number) => (v >= 0.85 ? '#4dffb0' : v >= 0.5 ? '#ffc14d' : '#ff6b5a');
@@ -332,7 +333,38 @@ export function systemPanel(app: App): HTMLElement {
   res.appendChild(actionBtn('☀︎ Coleta estelar', s.upgrades.coletor ? `${left}/1 · ~4 meses · danifica o casco` : 'Requer Coletor Estelar', !s.upgrades.coletor || left <= 0, () => app.act(() => g.harvestStar())));
   res.appendChild(h('p', { class: 'tiny muted' }, 'Gigantes gasosos fornecem energia e planetas rochosos fornecem materiais. Selecione um planeta.'));
 
-  return h('div', { class: 'side-inner' }, header, list, res, emergencyCard(app));
+  return h('div', { class: 'side-inner' }, header, list, destinationsCard(app), res, emergencyCard(app));
+}
+
+/** Luas pousáveis, estação e anomalia do sistema. */
+function destinationsCard(app: App): HTMLElement | null {
+  const g = app.game;
+  const sys = g.currentSystem;
+  const visit = g.currentVisit;
+  if (!sys || !visit) return null;
+  const moons = sys.moons ?? [];
+  if (!moons.length && !sys.station && !sys.anomaly) return null;
+  const row = (dot: string, title: string, sub: string, status: string, onclick: () => void) =>
+    h('button', { class: 'planet-row', onclick: () => { audio.click(); onclick(); } },
+      h('span', { class: 'planet-dot dest-dot', style: dot }),
+      h('div', { class: 'pr-main' }, h('div', null, title), h('div', { class: 'tiny muted' }, sub)),
+      h('span', { class: 'muted small' }, status));
+  return h('div', { class: 'card' },
+    h('h4', null, `Destinos (${moons.length + (sys.station ? 1 : 0) + (sys.anomaly ? 1 : 0)})`),
+    h('div', { class: 'planet-list' },
+      moons.map((m) => {
+        const info = MOON_INFO[m.trait];
+        const left = g.usesLeft(`m${m.index}`, LANDINGS);
+        return row(`background:radial-gradient(circle at 35% 35%, ${info.colors[0]}, ${info.colors[1]})`, m.name,
+          `${info.label} · ${fmt(m.gravity, 2)} g · ${Math.round(m.tempC)} °C`, left > 0 ? `${left}/${LANDINGS}` : 'esgotada', () => moonModal(app, m));
+      }),
+      sys.station && row('background:#2a3044;color:#ffc14d;display:grid;place-items:center;font-size:11px', `${STATION_INFO[sys.station.kind].icon} ${sys.station.name}`,
+        STATION_INFO[sys.station.kind].label, visit.used.st ? 'explorada' : 'acoplar', () => stationModal(app, sys.station!)),
+      sys.anomaly && row(`background:radial-gradient(circle, ${ANOMALY_INFO[sys.anomaly.kind].color}, #10142a 70%)`, `${ANOMALY_INFO[sys.anomaly.kind].icon} ${sys.anomaly.name}`,
+        'Anomalia · investigue de longe', visit.used.an ? 'investigada' : 'investigar', () => anomalyModal(app)),
+    ),
+    h('p', { class: 'tiny muted' }, 'Luas e estações: vá até o módulo de pouso, na eclusa. Anomalias: investigue daqui mesmo.'),
+  );
 }
 
 function emergencyCard(app: App): HTMLElement | null {

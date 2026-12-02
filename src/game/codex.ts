@@ -3,17 +3,19 @@
 import { STAR_INFO, STAR_ORDER, REGION_INFO, Region, StarClass } from '../core/galaxy';
 import { KIND_INFO, PlanetKind } from '../core/system';
 import { REAL_STARS } from '../core/realStars';
+import { MOON_INFO, MoonTrait, STATION_INFO, StationKind, ANOMALY_INFO, AnomalyKind } from '../core/destinations';
 import { RES_INFO, RES_IDS } from './resources';
 import { UPGRADES } from './upgrades';
 import type { Game, EndKind } from './game';
 
 // ---------------------------------------------------------------- códex
 
-export type CodexCat = 'estrelas' | 'regioes' | 'planetas' | 'reais' | 'buracos' | 'alienigenas' | 'fenomenos' | 'recursos';
+export type CodexCat = 'estrelas' | 'regioes' | 'planetas' | 'destinos' | 'reais' | 'buracos' | 'alienigenas' | 'fenomenos' | 'recursos';
 
 export const CODEX_CATS: { id: CodexCat; label: string; icon: string }[] = [
   { id: 'estrelas', label: 'Tipos de estrela', icon: '✷' },
   { id: 'planetas', label: 'Tipos de planeta', icon: '◍' },
+  { id: 'destinos', label: 'Luas, estações e anomalias', icon: '⌬' },
   { id: 'regioes', label: 'Regiões da galáxia', icon: '⊚' },
   { id: 'reais', label: 'Via Láctea real', icon: '⊙' },
   { id: 'buracos', label: 'Buracos negros', icon: '●' },
@@ -118,6 +120,17 @@ export const CODEX: CodexEntry[] = [
   ...(Object.keys(KIND_INFO) as PlanetKind[]).map((k): CodexEntry => ({
     id: `kind:${k}`, cat: 'planetas', icon: '◍', color: KIND_INFO[k].c1,
     title: KIND_INFO[k].label, text: KIND_TEXT[k], hint: 'Escaneie um planeta deste tipo.',
+  })),
+  ...(Object.keys(MOON_INFO) as MoonTrait[]).map((k): CodexEntry => ({
+    id: `dest:lua:${k}`, cat: 'destinos', icon: MOON_INFO[k].icon, color: MOON_INFO[k].colors[0],
+    title: MOON_INFO[k].label, text: MOON_INFO[k].desc, hint: 'Pouse numa lua deste tipo.',
+  })),
+  ...(Object.keys(STATION_INFO) as StationKind[]).map((k): CodexEntry => ({
+    id: `dest:st:${k}`, cat: 'destinos', icon: STATION_INFO[k].icon, title: STATION_INFO[k].label, text: STATION_INFO[k].desc, hint: 'Acople numa estação deste tipo.',
+  })),
+  ...(Object.keys(ANOMALY_INFO) as AnomalyKind[]).map((k): CodexEntry => ({
+    id: `dest:an:${k}`, cat: 'destinos', icon: ANOMALY_INFO[k].icon, color: ANOMALY_INFO[k].color,
+    title: ANOMALY_INFO[k].label, text: ANOMALY_INFO[k].desc, hint: 'Investigue uma anomalia deste tipo.',
   })),
   ...(Object.keys(REGION_INFO) as Region[]).map((r): CodexEntry => ({
     id: `reg:${r}`, cat: 'regioes', icon: '⊚', title: REGION_INFO[r].label, text: REGION_INFO[r].desc, hint: REGION_HINT,

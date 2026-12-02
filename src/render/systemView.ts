@@ -3,6 +3,7 @@ import { STAR_INFO } from '../core/galaxy';
 import { planetLook, Planet, StarSystem } from '../core/system';
 import { habitColor } from '../core/habitability';
 import { RNG } from '../core/rng';
+import { MOON_INFO, ANOMALY_INFO, STATION_INFO } from '../core/destinations';
 
 const TILT = 0.5;
 
@@ -192,6 +193,66 @@ export class SystemView {
     if (sys.star.cls === 'X') this.drawHole(cx, cy, starR);
     else this.drawStar(cx, cy, starR, info.color);
     for (const q of pos) if (!q.back) this.drawPlanet(q.p, q.x, q.y, cx, cy);
+
+    // Luas orbitando os planetas, estação e anomalia
+    const moonsOf = new Map<number, number>();
+    for (const m of sys.moons ?? []) {
+      const q = pos[m.parent];
+      if (!q) continue;
+      const k = moonsOf.get(m.parent) ?? 0;
+      moonsOf.set(m.parent, k + 1);
+      const rr = m.parent >= 0 ? q.p.size + 6 + k * 5 : 10;
+      const a = m.phase + this.time * (0.0012 / (k + 1));
+      const mx = q.x + Math.cos(a) * rr;
+      const my = q.y + Math.sin(a) * rr * 0.45;
+      ctx.fillStyle = MOON_INFO[m.trait].colors[0];
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (sys.station) {
+      const q = pos[sys.station.orbitOf] ?? pos[0];
+      if (q) {
+        const a = this.time * 0.0007 + sys.station.seed;
+        const sx = q.x + Math.cos(a) * (q.p.size + 14);
+        const sy2 = q.y + Math.sin(a) * (q.p.size + 14) * 0.45;
+        const blink = Math.sin(this.time / 300) > 0;
+        ctx.fillStyle = blink ? '#ffc14d' : '#8a6a2a';
+        ctx.save();
+        ctx.translate(sx, sy2);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-3, -3, 6, 6);
+        ctx.restore();
+        ctx.fillStyle = 'rgba(255,200,120,0.75)';
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText(`${STATION_INFO[sys.station.kind].icon} ${sys.station.name}`, sx + 6, sy2 - 4);
+      }
+    }
+    if (sys.anomaly) {
+      const info = ANOMALY_INFO[sys.anomaly.kind];
+      const a = (sys.anomaly.seed % 628) / 100;
+      const ar = maxR * 0.93;
+      const ax = cx + Math.cos(a) * ar;
+      const ay = cy + Math.sin(a) * ar * TILT;
+      const t = this.time / 1000;
+      const halo = ctx.createRadialGradient(ax, ay, 0, ax, ay, 22);
+      halo.addColorStop(0, hexA(info.color, 0.55));
+      halo.addColorStop(1, hexA(info.color, 0));
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(ax, ay, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = hexA(info.color, 0.9);
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.ellipse(ax, ay, 6 + i * 4, (6 + i * 4) * 0.6, t * (0.6 + i * 0.3), 0, Math.PI * 1.4);
+        ctx.stroke();
+      }
+      ctx.fillStyle = hexA(info.color, 0.85);
+      ctx.font = '10px system-ui, sans-serif';
+      ctx.fillText(info.label.toUpperCase(), ax - 30, ay + 30);
+    }
 
     // Rótulos e marcadores
     const visit = this.game.currentVisit;

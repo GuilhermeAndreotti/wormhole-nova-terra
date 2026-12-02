@@ -1,5 +1,6 @@
 import { Galaxy, Star, BlackHole, GALAXY_SIZE, STAR_INFO } from '../core/galaxy';
 import { generateSystem, StarSystem, Planet } from '../core/system';
+import { addDestinations, MOON_BASE, Moon, STATION_INFO, ANOMALY_INFO } from '../core/destinations';
 import { scanPlanet, ScanReading } from '../core/habitability';
 import { RNG, hash32, hashString, clamp } from '../core/rng';
 import { UPGRADES, UpgradeId, IMPRECISION, TANK, SHIP_FACTOR, ARMOR, PROBE_COST, STEALTH, SUIT_RANGE, SUIT_COMFORT, upgradeDef } from './upgrades';
@@ -273,6 +274,7 @@ export class Game {
     let sys = this.cache.get(star.id);
     if (!sys) {
       sys = generateSystem(star, this.galaxy);
+      addDestinations(sys, this.galaxy.seed);
       this.cache.set(star.id, sys);
       if (this.cache.size > 400) {
         const first = this.cache.keys().next().value;
@@ -608,6 +610,13 @@ export class Game {
     return { sys, visit };
   }
 
+  /** Corpo de destino pelo índice: planetas (0..N) ou luas (100+). */
+  body(idx: number): Planet | undefined {
+    const sys = this.currentSystem;
+    if (!sys) return undefined;
+    return idx >= MOON_BASE ? sys.moons?.[idx - MOON_BASE] : sys.planets[idx];
+  }
+
   scan(idx: number): ActionResult {
     const ctx = this.requireSystem();
     if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
@@ -666,7 +675,7 @@ export class Game {
   land(idx: number): ActionResult {
     const ctx = this.requireSystem();
     if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
-    const planet = ctx.sys.planets[idx];
+    const planet = this.body(idx);
     if (!planet || !this.canMine(planet)) return { ok: false, msg: 'Condições extremas demais para pousar.' };
     const key = `m${idx}`;
     if (this.usesLeft(key, LANDINGS) <= 0) return { ok: false, msg: 'Os depósitos acessíveis deste planeta se esgotaram.' };
@@ -679,6 +688,7 @@ export class Game {
     this.state.energy -= LANDING_COST;
     this.state.stamina = Math.max(0, this.state.stamina - tired);
     this.addLog(`Pouso em ${planet.name} com o módulo de pouso.`, 'info');
+    if (idx >= MOON_BASE) progress.discover(`dest:lua:${(planet as Moon).trait}`);
     if (planet.dilation) {
       progress.discover('ev:dilatacao');
       const yrs = r1(planet.dilation * 0.3);
@@ -747,7 +757,7 @@ export class Game {
 
   /** O traje rompeu na superfície: o cabo do módulo puxa o astronauta de volta, com semanas de recuperação. */
   suitBreach(idx: number): void {
-    const planet = this.currentSystem?.planets[idx];
+    const planet = this.body(idx) ?? (this.currentSystem?.station ? { name: this.currentSystem.station.name } : undefined);
     this.addLog(`Traje rompido em ${planet?.name ?? 'superfície'}: resgate de emergência e recuperação na enfermaria.`, 'bad');
     this.advance(0.25);
     this.changed();
@@ -757,7 +767,8 @@ export class Game {
   mineDeposit(idx: number, rich = false): ActionResult {
     const ctx = this.requireSystem();
     if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
-    const planet = ctx.sys.planets[idx];
+    const planet = this.body(idx);
+    if (!planet) return { ok: false, msg: 'Nada para extrair aqui.' };
     const cost = this.mineStamina(planet);
     if (this.state.stamina < cost) return { ok: false, msg: 'Exausto demais para quebrar mais rocha. Volte ao módulo e salte para descansar.' };
     this.state.stamina = Math.max(0, this.state.stamina - cost);
@@ -1089,7 +1100,7 @@ export class Game {
 
   /** Tempo real na superfície de um planeta com dilatação temporal (chamado a cada poucos segundos). */
   surfaceTime(idx: number, seconds: number): number {
-    const planet = this.currentSystem?.planets[idx];
+    const planet = this.body(idx);
     if (!planet?.dilation || this.state.ended) return 0;
     const yrs = (planet.dilation * seconds) / 60;
     this.advance(yrs, 0.0005);
@@ -1111,7 +1122,7 @@ export class Game {
     const ctx = this.requireSystem();
     const fail = (msg: string) => ({ ok: false, msg, liga: 0, text: '' });
     if (!ctx) return fail('Nenhum sistema ao alcance.');
-    const planet = ctx.sys.planets[idx];
+    const planet = this.body(idx);
     if (!planet || !this.hasRuins(planet)) return fail('Não há nada aqui.');
     ctx.visit.used[`r${idx}`] = 1;
     progress.discover('ev:ruinas');
@@ -1142,6 +1153,262 @@ export class Game {
     this.advance(0.08);
     this.changed();
     return { ok: true, msg: `⟁ Ruínas exploradas: +${liga} ◆ liga alienígena, +${mat} materiais.`, clue, liga, text };
+  }
+
+  // ---------- destinos: estações e anomalias ----------
+
+  /** Pista sobre a Nova Terra mais próxima: um círculo (vago) ou uma direção (precisa). */
+  private edenClue(precise: boolean, label: string, r = 480): Clue {
+    const { x, y } = this.state.pos;
+    const eden = this.galaxy.nearestEden(x, y);
+    if (!precise) {
+      const a = rand(0, Math.PI * 2);
+      const off = rand(0, r * 0.5);
+      return { kind: 'circle', x: Math.round(eden.x + Math.cos(a) * off), y: Math.round(eden.y + Math.sin(a) * off), r, label };
+    }
+    const ang = Math.atan2(eden.y - y, eden.x - x) + rand(-0.06, 0.06);
+    const dist = Math.hypot(eden.x - x, eden.y - y) * rand(0.92, 1.08);
+    return { kind: 'bearing', x, y, angle: ang, spread: 0.12, dist, label };
+  }
+
+  /** Acopla o módulo de pouso na estação do sistema (uma vez por visita). */
+  dock(): ActionResult {
+    const ctx = this.requireSystem();
+    const st = ctx?.sys.station;
+    if (!ctx || !st) return { ok: false, msg: 'Não há estação neste sistema.' };
+    if (this.usesLeft('st', 1) <= 0) return { ok: false, msg: 'Você já explorou esta estação nesta visita.' };
+    if (this.state.energy < LANDING_COST) return { ok: false, msg: `O módulo precisa de ${LANDING_COST} de energia para manobrar até a estação.` };
+    if (this.state.stamina < 8) return { ok: false, msg: 'Exausto demais para explorar a estação. Salte para descansar.' };
+    ctx.visit.used.st = 1;
+    this.state.energy -= LANDING_COST;
+    this.state.stamina = Math.max(0, this.state.stamina - 8);
+    progress.discover(`dest:st:${st.kind}`);
+    this.addLog(`Acoplagem na ${st.name} (${STATION_INFO[st.kind].label.toLowerCase()}).`, 'info');
+    this.advance(0.03);
+    this.changed();
+    return { ok: true, msg: `Acoplado na ${st.name}.` };
+  }
+
+  /** Abre um contêiner da estação. */
+  lootCrate(rich: boolean): ActionResult {
+    const st = this.currentSystem?.station;
+    if (!st) return { ok: false, msg: 'Nada aqui.' };
+    if (this.state.stamina < 3) return { ok: false, msg: 'Exausto demais para forçar a trava. Volte ao módulo.' };
+    this.state.stamina = Math.max(0, this.state.stamina - 3);
+    let gain = irand(5, 10);
+    if (rich) gain = Math.round(gain * 1.8);
+    const bag: ResBag = {};
+    if (st.kind === 'abandonada') {
+      bag.gelo = 1;
+      if (rich) { bag.cristal = 1; if (Math.random() < 0.4) bag.liga = 1; }
+    } else if (st.kind === 'farol') {
+      bag.cristal = irand(1, 2);
+      if (rich) bag.liga = 1;
+    } else if (rich) bag.cristal = 1;
+    const energy = rich ? 4 : 0;
+    this.state.materials += gain;
+    this.state.energy = Math.min(this.energyMax, this.state.energy + energy);
+    const got = this.gainRes(bag);
+    this.addLog(`${rich ? 'Cofre' : 'Contêiner'} aberto na ${st.name}: +${gain} materiais${got ? ` ${got}` : ''}.`, 'info');
+    this.advance(0.03);
+    this.changed();
+    return { ok: true, msg: `+${gain} materiais${got ? ` ${got}` : ''}${energy ? ` · +${energy} energia` : ''}.` };
+  }
+
+  /** Lê os registros da estação abandonada ou o núcleo do farol: história + pista. */
+  stationLog(): ActionResult & { text: string; clue?: Clue; liga: number } {
+    const ctx = this.requireSystem();
+    const st = ctx?.sys.station;
+    const fail = (msg: string) => ({ ok: false, msg, text: '', liga: 0 });
+    if (!ctx || !st || st.kind === 'posto') return fail('Nada para ler aqui.');
+    if (ctx.visit.used.sl) return fail('Você já leu tudo o que havia aqui.');
+    ctx.visit.used.sl = 1;
+    let text: string;
+    let clue: Clue;
+    let liga: number;
+    if (st.kind === 'farol') {
+      liga = 2;
+      clue = this.edenClue(true, `Núcleo do ${st.name}`);
+      text = 'O núcleo de cristal acorda quando você se aproxima. Uma luz atravessa a sala e desenha uma linha no ar, sempre na mesma direção. O tradutor só repete uma palavra: "casa". A direção foi marcada no seu mapa.';
+    } else {
+      liga = 1;
+      clue = this.edenClue(false, `Registros da ${st.name}`, 420);
+      const stories = [
+        'Último registro do diretor: "Detectamos um mundo azul além do braço espiral. Mandamos a sonda. Ela respondeu com uma única imagem: oceanos, nuvens, e algo que parecia uma cidade. Ordenei o desligamento dos drones antes de partirmos. Não sei se funcionou." As coordenadas da sonda estão corrompidas, mas a região foi marcada no seu mapa.',
+        'Diário de uma bióloga: "As amostras do planeta vizinho começaram a crescer fora das cápsulas. Isolamos o módulo C. Hoje os drones de segurança trancaram as portas com a gente dentro." No fim do arquivo, um mapa estelar com uma área circulada. Ela foi marcada no seu mapa.',
+        'Gravação automática: "Estação em modo de hibernação. Tripulação evacuada para o destino seguro." O destino seguro aparece num mapa parcialmente apagado. A região foi marcada no seu mapa.',
+      ];
+      text = stories[Math.floor(Math.random() * stories.length)];
+    }
+    this.state.clues.push(clue);
+    this.state.res.liga += liga;
+    this.addLog(`${st.kind === 'farol' ? 'Núcleo do farol decifrado' : 'Registros recuperados'} na ${st.name}: +${liga} liga alienígena e uma pista.`, 'good');
+    this.advance(0.05);
+    this.changed();
+    return { ok: true, msg: `+${liga} ◆ liga alienígena e uma pista.`, text, clue, liga };
+  }
+
+  /** Comércio no posto alienígena. */
+  trade(id: 'energia' | 'casco' | 'cristal' | 'liga' | 'mapa'): ActionResult {
+    const ctx = this.requireSystem();
+    const st = ctx?.sys.station;
+    if (!ctx || st?.kind !== 'posto') return { ok: false, msg: 'Não há mercador aqui.' };
+    const s = this.state;
+    const pay = (mat: number, bag: ResBag = {}) => {
+      if (s.materials < mat || !this.hasRes(bag)) return false;
+      s.materials -= mat;
+      this.payRes(bag);
+      return true;
+    };
+    let msg: string;
+    switch (id) {
+      case 'energia':
+        if (s.energy >= this.energyMax) return { ok: false, msg: 'Tanque de energia cheio.' };
+        if (!pay(8)) return { ok: false, msg: 'O mercador quer 8 materiais.' };
+        s.energy = Math.min(this.energyMax, s.energy + 18);
+        msg = '+18 energia';
+        break;
+      case 'casco':
+        if (s.hull >= 100) return { ok: false, msg: 'O casco está íntegro.' };
+        if (!pay(10)) return { ok: false, msg: 'O mercador quer 10 materiais.' };
+        s.hull = Math.min(100, s.hull + 30);
+        msg = '+30% casco';
+        break;
+      case 'cristal':
+        if (!pay(12)) return { ok: false, msg: 'O mercador quer 12 materiais.' };
+        this.gainRes({ cristal: 2 });
+        msg = '+2 ◇ cristais';
+        break;
+      case 'liga':
+        if (!pay(0, { cristal: 2, gelo: 2 })) return { ok: false, msg: 'O mercador quer 2 ◇ cristais e 2 ❅ gelo.' };
+        this.gainRes({ liga: 1 });
+        msg = '+1 ◆ liga alienígena';
+        break;
+      case 'mapa':
+        if (ctx.visit.used.tm) return { ok: false, msg: 'O mercador já vendeu o único mapa que tinha.' };
+        if (!pay(20)) return { ok: false, msg: 'O mercador quer 20 materiais pelo mapa.' };
+        ctx.visit.used.tm = 1;
+        s.clues.push(this.edenClue(false, `Mapa comprado no ${st.name}`, 520));
+        msg = 'um mapa estelar (região marcada no mapa)';
+        break;
+    }
+    this.addVisibility(0.5);
+    this.addLog(`Troca no ${st.name}: ${msg}.`, 'info');
+    this.advance(0.02);
+    this.changed();
+    return { ok: true, msg: `Troca feita: ${msg}.` };
+  }
+
+  /** Investiga a anomalia do sistema (uma vez por visita). */
+  anomaly(choice: string): ActionResult & { text: string; clue?: Clue } {
+    const ctx = this.requireSystem();
+    const an = ctx?.sys.anomaly;
+    const fail = (msg: string) => ({ ok: false, msg, text: '' });
+    if (!ctx || !an) return fail('Não há anomalia aqui.');
+    if (ctx.visit.used.an) return fail('Você já investigou esta anomalia.');
+    const s = this.state;
+    let text = '';
+    let msg = '';
+    let clue: Clue | undefined;
+    let years = 0.1;
+    let tone: LogEntry['kind'] = 'info';
+    switch (`${an.kind}:${choice}`) {
+      case 'fenda:atravessar':
+        years = 0.2;
+        if (Math.random() < 0.5) {
+          s.age = Math.max(25, s.age - 3);
+          text = 'A Aurora atravessa a fenda e, por um instante, tudo fica em silêncio. No espelho, rugas somem do seu rosto: você saiu três anos mais jovem.';
+          msg = '−3 anos de idade';
+          tone = 'good';
+        } else {
+          s.age += 3;
+          years = 1.5;
+          text = 'Do outro lado da fenda, o relógio da nave salta. Você sente o peso de anos que não viveu, e a Terra também envelheceu.';
+          msg = '+3 anos de idade · +1,5 ano na Terra';
+          tone = 'bad';
+        }
+        break;
+      case 'fenda:cristais': {
+        const c = irand(2, 3);
+        this.gainRes({ cristal: c });
+        s.hull = clamp(s.hull - Math.round(8 * this.armor), 0, 100);
+        text = 'O braço robótico raspa a borda da fenda. Os fragmentos que voltam são cristais de tempo congelado, e o casco sai arranhado.';
+        msg = `+${c} ◇ cristais · casco −${Math.round(8 * this.armor)}%`;
+        break;
+      }
+      case 'nuvem:atravessar': {
+        const c = irand(3, 5);
+        const d = Math.round(irand(10, 16) * this.armor);
+        this.gainRes({ cristal: c });
+        s.energy = Math.min(this.energyMax, s.energy + 8);
+        s.hull = clamp(s.hull - d, 0, 100);
+        text = 'A Aurora mergulha na nuvem. Os coletores se enchem de cristais e de carga estática, enquanto milhares de lâminas minúsculas arranham o casco.';
+        msg = `+${c} ◇ cristais · +8 energia · casco −${d}%`;
+        break;
+      }
+      case 'nuvem:amostra':
+        this.gainRes({ cristal: 1 });
+        text = 'Você recolhe uma amostra pela borda da nuvem, sem arriscar o casco.';
+        msg = '+1 ◇ cristal';
+        break;
+      case 'sinal:decodificar':
+        if (s.energy < 3) return fail('Decodificar o sinal exige 3 de energia.');
+        s.energy -= 3;
+        if (this.scanLevel >= 2 || Math.random() < 0.6) {
+          clue = this.edenClue(false, `Sinal fantasma em ${ctx.sys.star.name}`, 450);
+          text = 'Depois de horas de processamento, o ruído vira imagem: um mapa estelar, com uma região pulsando. A área foi marcada no seu mapa.';
+          msg = 'uma pista no mapa';
+          tone = 'good';
+        } else {
+          this.addVisibility(15);
+          text = 'O sinal responde quando você o decodifica. Era uma isca: alguém, em algum lugar, agora sabe que você está aqui.';
+          msg = 'assinatura +15';
+          tone = 'bad';
+        }
+        break;
+      case 'geracional:suprimentos': {
+        const m = irand(15, 25);
+        s.materials += m;
+        this.gainRes({ gelo: 2 });
+        text = 'Os porões da nave-geração ainda guardam peças, água congelada e ferramentas de um povo que nunca chegou ao destino.';
+        msg = `+${m} materiais · +2 ❅ gelo`;
+        break;
+      }
+      case 'geracional:acordar':
+        years = 0.2;
+        clue = this.edenClue(true, `Sobrevivente da nave-geração`);
+        text = 'Uma única cápsula de criogenia ainda funciona. A sobrevivente acorda por poucos minutos, aponta para uma estrela na janela e sussurra: "Era para lá que íamos". A direção foi marcada no seu mapa.';
+        msg = 'uma direção precisa no mapa';
+        tone = 'good';
+        break;
+      case 'dyson:acoplar':
+        years = 0.3;
+        s.energy = this.energyMax;
+        this.gainRes({ liga: 1 });
+        this.addVisibility(8);
+        text = 'Os painéis do fragmento ainda captam a estrela. Você conecta a Aurora e o tanque se enche em poucas horas. Um pedaço da liga da estrutura vem junto.';
+        msg = 'energia cheia · +1 ◆ liga · assinatura +8';
+        tone = 'good';
+        break;
+      case 'lente:observar':
+        years = 0.5;
+        clue = this.edenClue(s.upgrades.telescopio > 0, `Lente gravitacional em ${ctx.sys.star.name}`, 600);
+        text = s.upgrades.telescopio > 0
+          ? 'O telescópio, ampliado pela lente, enxerga um planeta azul a milhares de anos-luz. A direção foi marcada no seu mapa.'
+          : 'Sem um telescópio de verdade, a lente só mostra um borrão azul numa região do céu. A região foi marcada no seu mapa.';
+        msg = 'uma pista no mapa';
+        tone = 'good';
+        break;
+      default:
+        return fail('Opção inválida.');
+    }
+    ctx.visit.used.an = 1;
+    if (clue) s.clues.push(clue);
+    progress.discover(`dest:an:${an.kind}`);
+    this.addLog(`${ANOMALY_INFO[an.kind].label}: ${msg}.`, tone);
+    this.advance(years);
+    this.changed();
+    return { ok: true, msg, text, clue };
   }
 
   // ---------- avarias ----------
