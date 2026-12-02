@@ -1,0 +1,1284 @@
+import { Galaxy, Star, BlackHole, GALAXY_SIZE, STAR_INFO } from '../core/galaxy';
+import { generateSystem, StarSystem, Planet } from '../core/system';
+import { scanPlanet, ScanReading } from '../core/habitability';
+import { RNG, hash32, hashString, clamp } from '../core/rng';
+import { UPGRADES, UpgradeId, IMPRECISION, TANK, SHIP_FACTOR, ARMOR, PROBE_COST, STEALTH, SUIT_RANGE, SUIT_COMFORT, upgradeDef } from './upgrades';
+import { TRANSMISSIONS, Transmission, CLUE_RADIUS } from './messages';
+import { rollArrivalEvent, GameEvent, Clue } from './events';
+import { EncounterState, rollSystemEncounter, resolveEncounter, EncounterOutcome } from './aliens';
+import { ResId, ResBag, RES_IDS, RES_INFO, FaultId, FAULTS, FAULT_IDS, resText } from './resources';
+import { progress } from './progress';
+import { EVENT_CODEX } from './codex';
+
+export type { Clue } from './events';
+
+export const START_YEAR = 2150;
+export const DEADLINE = 100;
+export const AGE_START = 34;
+export const AGE_MAX = 88;
+export const SNAP_RADIUS = 150;
+export const LY_PER_UNIT = 10;
+const SAVE_KEY = 'wormhole-nova-terra-save-v2';
+
+export function fmtLy(u: number, short = false): string {
+  const v = Math.round(u * LY_PER_UNIT);
+  return `${v.toLocaleString('pt-BR')} ${short ? 'al' : 'anos-luz'}`;
+}
+
+export interface VisitInfo {
+  first: number;
+  scans: Record<number, number>;
+  probed: number[];
+  used: Record<string, number>;
+  best: number | null;
+  estBest: number | null;
+}
+
+export interface LogEntry {
+  year: number;
+  text: string;
+  kind: 'jump' | 'info' | 'good' | 'bad' | 'msg';
+}
+
+export type EndKind = 'vitoria' | 'agridoce' | 'exposta' | 'prazo' | 'idade' | 'casco' | 'perdido' | 'buraco_negro' | 'floresta' | 'guerra';
+export type DeclareMode = 'aberta' | 'feixe';
+
+export interface EndInfo {
+  kind: EndKind;
+  planetName?: string;
+  starName?: string;
+  habit?: number;
+  x?: number;
+  y?: number;
+  bhName?: string;
+  robotName?: string;
+  score: number;
+}
+
+export interface GameState {
+  version: 2;
+  seed: number;
+  seedText: string;
+  pos: { x: number; y: number };
+  starId: number | null;
+  year: number;
+  age: number;
+  energy: number;
+  materials: number;
+  hull: number;
+  visibility: number;
+  upgrades: Record<UpgradeId, number>;
+  visited: Record<number, VisitInfo>;
+  clues: Clue[];
+  delivered: number[];
+  unread: number[];
+  log: LogEntry[];
+  bhUsed: number[];
+  encounter: EncounterState | null;
+  hunterNext: number;
+  pact: boolean;
+  pactOffered: boolean;
+  stats: { jumps: number; distance: number; scans: number; probes: number; deepSpace: number; captures: number; encounters: number };
+  ended: EndInfo | null;
+  /** Robô desce sozinho ao chegar num sistema (senão o jogador escolhe os planetas). */
+  robotAuto?: boolean;
+  /** Recursos especiais: cristais, gelo e liga alienígena. */
+  res: Record<ResId, number>;
+  /** Avarias ativas na nave. */
+  faults: FaultId[];
+  /** Disposição física do astronauta: pousos e mineração cansam; o salto (na criocâmara) recupera. */
+  stamina: number;
+  /** Nome dado ao robô minerador. */
+  robotName?: string;
+  /** Segredo: o motor para a velocidade da luz foi construído. */
+  lightspeed?: boolean;
+  /** Segredo: o jogador já foi avisado de que o projeto foi liberado. */
+  lightspeedHint?: boolean;
+}
+
+export interface ActionResult {
+  ok: boolean;
+  msg: string;
+}
+
+export interface JumpPreview {
+  dist: number;
+  cost: number;
+  years: number;
+  shipYears: number;
+  radius: number;
+  nebula: boolean;
+  canAfford: boolean;
+  bhRisk: number;
+  horizonRisk: number;
+  bh: BlackHole | null;
+}
+
+export interface Capture {
+  name: string;
+  dmg: number;
+  years: number;
+  horizon: boolean;
+}
+
+export interface JumpResult {
+  star: Star | null;
+  arrival: { x: number; y: number };
+  deviation: number;
+  event: GameEvent | null;
+  firstVisit: boolean;
+  capture: Capture | null;
+  encounter: EncounterState | null;
+  /** Avarias novas causadas por este salto. */
+  newFaults: FaultId[];
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const fmtNum = (n: number) => String(n).replace('.', ',');
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const irand = (a: number, b: number) => Math.floor(rand(a, b + 1));
+
+export class Game {
+  state: GameState;
+  galaxy: Galaxy;
+  private cache = new Map<number, StarSystem>();
+  private listeners = new Set<() => void>();
+  onTransmission?: (t: Transmission) => void;
+  onEnd?: (e: EndInfo) => void;
+
+  private constructor(state: GameState, galaxy: Galaxy) {
+    this.state = state;
+    this.galaxy = galaxy;
+  }
+
+  // ---------- criação / persistência ----------
+
+  static create(seedText: string): Game {
+    const text = seedText.trim() || Math.random().toString(36).slice(2, 8).toUpperCase();
+    const seed = hashString(text);
+    const galaxy = new Galaxy(seed);
+    const home = galaxy.home;
+    const upgrades = Object.fromEntries(UPGRADES.map((u) => [u.id, 0])) as Record<UpgradeId, number>;
+    const state: GameState = {
+      version: 2, seed, seedText: text,
+      pos: { x: home.x, y: home.y }, starId: home.id,
+      year: START_YEAR, age: AGE_START,
+      energy: TANK[0], materials: 30, hull: 100, visibility: 5,
+      upgrades, visited: {}, clues: [], delivered: [], unread: [], log: [],
+      bhUsed: [], encounter: null, hunterNext: 6, pact: false, pactOffered: false,
+      stats: { jumps: 0, distance: 0, scans: 0, probes: 0, deepSpace: 0, captures: 0, encounters: 0 },
+      ended: null,
+      res: { cristal: 0, gelo: 0, liga: 0 }, faults: [], stamina: STAMINA_MAX,
+    };
+    const g = new Game(state, galaxy);
+    g.visit(home.id);
+    g.addLog(`Missão Aurora iniciada. Partida do Sistema Solar (${home.x}, ${home.y}).`, 'info');
+    g.deliverMessages();
+    g.save();
+    return g;
+  }
+
+  static hasSave(): boolean {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      const s = JSON.parse(raw) as GameState;
+      return s.version === 2 && !s.ended;
+    } catch {
+      return false;
+    }
+  }
+
+  static load(): Game | null {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw) as GameState;
+      if (s.version !== 2 || s.ended) return null;
+      for (const u of UPGRADES) if (s.upgrades[u.id] === undefined) s.upgrades[u.id] = 0;
+      s.res = Object.assign({ cristal: 0, gelo: 0, liga: 0 }, s.res);
+      s.faults ??= [];
+      s.stamina ??= STAMINA_MAX;
+      return new Game(s, new Galaxy(s.seed));
+    } catch {
+      return null;
+    }
+  }
+
+  static clearSave(): void {
+    localStorage.removeItem(SAVE_KEY);
+  }
+
+  save(): void {
+    try {
+      if (this.state.ended) localStorage.removeItem(SAVE_KEY);
+      else localStorage.setItem(SAVE_KEY, JSON.stringify(this.state));
+    } catch {
+      /* armazenamento indisponível */
+    }
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  changed(): void {
+    this.save();
+    progress.check(this);
+    for (const fn of this.listeners) fn();
+  }
+
+  // ---------- getters ----------
+
+  get energyMax(): number {
+    return TANK[this.state.upgrades.tanque];
+  }
+  get imprecision(): number {
+    return IMPRECISION[this.state.upgrades.estabilizador] * (this.hasFault('estabilizador') ? 2 : 1);
+  }
+  get shipFactor(): number {
+    return SHIP_FACTOR[this.state.upgrades.crio];
+  }
+  get armor(): number {
+    return ARMOR[this.state.upgrades.blindagem];
+  }
+  get stealth(): number {
+    return STEALTH[this.state.upgrades.amortecedor];
+  }
+  get probeCost(): number {
+    return PROBE_COST[this.state.upgrades.sondas];
+  }
+  get scanLevel(): number {
+    return this.state.upgrades.scanner;
+  }
+  get elapsed(): number {
+    return this.state.year - START_YEAR;
+  }
+  get yearsLeft(): number {
+    return Math.max(0, DEADLINE - this.elapsed);
+  }
+  get currentStar(): Star | null {
+    return this.state.starId === null ? null : this.galaxy.stars[this.state.starId];
+  }
+  get currentSystem(): StarSystem | null {
+    const s = this.currentStar;
+    return s ? this.system(s) : null;
+  }
+  get currentVisit(): VisitInfo | null {
+    return this.state.starId === null ? null : this.state.visited[this.state.starId] ?? null;
+  }
+
+  system(star: Star): StarSystem {
+    let sys = this.cache.get(star.id);
+    if (!sys) {
+      sys = generateSystem(star, this.galaxy);
+      this.cache.set(star.id, sys);
+      if (this.cache.size > 400) {
+        const first = this.cache.keys().next().value;
+        if (first !== undefined) this.cache.delete(first);
+      }
+    }
+    return sys;
+  }
+
+  reading(planet: Planet, level: number): ScanReading {
+    return scanPlanet(planet, this.currentStar!.cls, level);
+  }
+
+  // ---------- log / tempo / assinatura ----------
+
+  addLog(text: string, kind: LogEntry['kind'] = 'info'): void {
+    this.state.log.push({ year: this.state.year, text, kind });
+    if (this.state.log.length > 400) this.state.log.shift();
+  }
+
+  addVisibility(n: number, useStealth = true): void {
+    const v = n > 0 && useStealth ? n * this.stealth : n;
+    this.state.visibility = clamp(this.state.visibility + v, 0, 100);
+  }
+
+  visibilityLabel(): string {
+    const v = this.state.visibility;
+    return v < 25 ? 'Baixa' : v < 50 ? 'Moderada' : v < 75 ? 'Alta' : 'Crítica';
+  }
+
+  private visit(id: number): boolean {
+    if (this.state.visited[id]) return false;
+    this.state.visited[id] = { first: this.state.year, scans: {}, probed: [], used: {}, best: null, estBest: null };
+    return true;
+  }
+
+  advance(years: number, ageFactor = 1): void {
+    this.state.year += years;
+    this.state.age += years * ageFactor;
+    this.state.visibility = Math.max(0, this.state.visibility - years * 2.5);
+    this.deliverMessages();
+    this.checkEnd();
+  }
+
+  private deliverMessages(): void {
+    for (const t of TRANSMISSIONS) {
+      if (t.at <= this.elapsed && !this.state.delivered.includes(t.id)) {
+        this.state.delivered.push(t.id);
+        this.state.unread.push(t.id);
+        if (t.clueTier !== undefined) {
+          const c = this.clueForTier(t.clueTier);
+          this.state.clues.push({ kind: 'circle', x: c.x, y: c.y, r: c.r, label: `Kepler-II · pista ${t.clueTier + 1}` });
+        }
+        this.addLog(`Transmissão recebida: “${t.title}”`, 'msg');
+        this.onTransmission?.(t);
+      }
+    }
+  }
+
+  clueForTier(tier: number): { x: number; y: number; r: number } {
+    const eden = this.galaxy.edens[0];
+    const r = CLUE_RADIUS[tier];
+    const rng = new RNG(hash32(this.state.seed, tier, 99));
+    const a = rng.range(0, Math.PI * 2);
+    const off = rng.range(0, r * 0.55);
+    return {
+      x: Math.round(clamp(eden.x + Math.cos(a) * off, 0, GALAXY_SIZE)),
+      y: Math.round(clamp(eden.y + Math.sin(a) * off, 0, GALAXY_SIZE)),
+      r,
+    };
+  }
+
+  transmissionText(t: Transmission): string {
+    if (t.clueTier === undefined) return t.body;
+    const c = this.clueForTier(t.clueTier);
+    return t.body
+      .replace(/\{x\}/g, String(c.x))
+      .replace(/\{y\}/g, String(c.y))
+      .replace(/\{r\}/g, fmtLy(c.r))
+      .replace(/\{sector\}/g, this.galaxy.sectorName(c.x, c.y));
+  }
+
+  markRead(id: number): void {
+    const i = this.state.unread.indexOf(id);
+    if (i >= 0) {
+      this.state.unread.splice(i, 1);
+      this.changed();
+    }
+  }
+
+  private checkEnd(): void {
+    if (this.state.ended) return;
+    if (this.state.hull <= 0) this.finish('casco');
+    else if (this.state.age >= AGE_MAX) this.finish('idade');
+    else if (this.elapsed >= DEADLINE) this.finish('prazo');
+  }
+
+  finish(kind: EndKind, planet?: Planet, extra: Partial<EndInfo> = {}): void {
+    if (this.state.ended) return;
+    const s = this.state;
+    let score = s.stats.scans * 5 + s.stats.probes * 15 + Object.keys(s.visited).length * 10 + s.stats.encounters * 50;
+    const info: EndInfo = { kind, score: 0, ...extra };
+    if (planet && (kind === 'vitoria' || kind === 'agridoce' || kind === 'exposta')) {
+      const star = this.currentStar!;
+      info.planetName = planet.name;
+      info.starName = star.name;
+      info.habit = planet.habit;
+      info.x = star.x;
+      info.y = star.y;
+      score += Math.round(planet.habit * 100 + this.yearsLeft * 60 + (AGE_MAX - s.age) * 20);
+      if (kind === 'agridoce') score = Math.round(score * 0.6);
+      if (kind === 'exposta') score = Math.round(score * 0.35);
+    }
+    if (kind === 'guerra') score += 50000 + Math.round(this.yearsLeft * 100);
+    info.score = score;
+    s.ended = info;
+    this.addLog(`Fim da missão: ${kind}.`, kind === 'vitoria' ? 'good' : 'bad');
+    this.save();
+    progress.check(this);
+    this.onEnd?.(info);
+  }
+
+  // ---------- salto ----------
+
+  jumpCost(dist: number): number {
+    if (dist < 1) return 0;
+    return Math.round((4 + 5 * Math.log2(1 + dist / 200)) * (this.hasFault('reator') ? 1.3 : 1));
+  }
+
+  /** Probabilidade (por amostragem) de a saída cair na zona de captura / horizonte de um buraco negro. */
+  blackHoleRisk(tx: number, ty: number, radius: number): { zone: number; horizon: number; bh: BlackHole | null } {
+    const N = radius < 1 ? 1 : 140;
+    let zone = 0;
+    let horizon = 0;
+    let bh: BlackHole | null = null;
+    for (let i = 0; i < N; i++) {
+      const rr = N === 1 ? 0 : radius * Math.sqrt((i + 0.5) / N);
+      const th = i * 2.399963;
+      const hit = this.galaxy.blackHoleAt(tx + Math.cos(th) * rr, ty + Math.sin(th) * rr);
+      if (hit) {
+        zone++;
+        bh = hit.bh;
+        if (hit.d < hit.bh.core) horizon++;
+      }
+    }
+    return { zone: zone / N, horizon: horizon / N, bh };
+  }
+
+  preview(tx: number, ty: number): JumpPreview {
+    const { x, y } = this.state.pos;
+    const dist = Math.hypot(tx - x, ty - y);
+    const cost = this.jumpCost(dist);
+    const years = dist < 1 ? 0 : 0.3 + dist / 800;
+    const nebula = this.galaxy.isNebula(x, y) || this.galaxy.isNebula(tx, ty);
+    const radius = dist * this.imprecision * (nebula ? 1.6 : 1);
+    const risk = this.blackHoleRisk(tx, ty, radius);
+    return {
+      dist, cost, years, shipYears: years * this.shipFactor, radius, nebula,
+      canAfford: cost <= this.state.energy,
+      bhRisk: risk.zone, horizonRisk: risk.horizon, bh: risk.bh,
+    };
+  }
+
+  /** Processa a saída do buraco de minhoca num ponto: buracos negros, estrelas, eventos. */
+  private arriveAt(ax: number, ay: number): { star: Star | null; firstVisit: boolean; capture: Capture | null; event: GameEvent | null } {
+    const hit = this.galaxy.blackHoleAt(ax, ay);
+    if (hit) {
+      const bh = hit.bh;
+      this.state.stats.captures++;
+      progress.discover(bh.supermassive ? 'bh:sgra' : 'bh:estelar');
+      this.state.starId = null;
+      if (hit.d < bh.core) {
+        this.state.pos = { x: Math.round(ax), y: Math.round(ay) };
+        this.addLog(`A saída do buraco de minhoca cruzou o horizonte de eventos de ${bh.name}.`, 'bad');
+        this.finish('buraco_negro', undefined, { bhName: bh.name });
+        return { star: null, firstVisit: false, capture: { name: bh.name, dmg: 100, years: 0, horizon: true }, event: null };
+      }
+      const dmg = Math.round(irand(25, 45) * this.armor * (bh.supermassive ? 1.3 : 1));
+      const years = r1(rand(3, 9) * (bh.supermassive ? 1.6 : 1));
+      const ang = Math.atan2(ay - bh.y, ax - bh.x);
+      this.state.pos = {
+        x: Math.round(clamp(bh.x + Math.cos(ang) * bh.r * 1.12, 0, GALAXY_SIZE)),
+        y: Math.round(clamp(bh.y + Math.sin(ang) * bh.r * 1.12, 0, GALAXY_SIZE)),
+      };
+      this.state.hull = clamp(this.state.hull - dmg, 0, 100);
+      this.addLog(`Capturado pela gravidade de ${bh.name}: casco −${dmg}%, ${years} anos de dilatação temporal na Terra.`, 'bad');
+      this.advance(years, 0.04);
+      return { star: null, firstVisit: false, capture: { name: bh.name, dmg, years, horizon: false }, event: null };
+    }
+
+    const star = this.galaxy.nearestStar(ax, ay, SNAP_RADIUS);
+    if (!star) {
+      this.state.pos = { x: Math.round(ax), y: Math.round(ay) };
+      this.state.starId = null;
+      this.state.stats.deepSpace++;
+      return { star: null, firstVisit: false, capture: null, event: null };
+    }
+    this.state.pos = { x: star.x, y: star.y };
+    this.state.starId = star.id;
+    const firstVisit = this.visit(star.id);
+    let event: GameEvent | null = null;
+    if (star.cls === 'X') {
+      // a nave precisa se aproximar do poço gravitacional: o tempo escorre lá fora
+      const yrs = r1(rand(0.6, 1.4));
+      this.advance(yrs, 0.02);
+      this.addLog(`Órbita de ${star.name}, um buraco negro giratório: ${fmtNum(yrs)} anos se passaram na Terra durante a aproximação.`, 'bad');
+      if (firstVisit) {
+        const dil = this.system(star).planets.find((p) => p.dilation);
+        event = {
+          title: 'Um buraco negro no lugar do sol', icon: '◐', tone: 'neutral',
+          text: `Não há estrela aqui. No centro do sistema gira um buraco negro supermassivo, quase à velocidade da luz, e o disco de acreção brilha como um sol dourado deformado. Os planetas orbitam perigosamente perto. Só a aproximação custou ${fmtNum(yrs)} anos na Terra.${dil ? ` Em ${dil.name}, cada minuto na superfície equivale a ${String(dil.dilation).replace('.', ',')} anos lá fora. Em compensação, as forças de maré trazem à tona minério e cristais raros.` : ''}`,
+        };
+        this.addLog(event.title + '.', 'info');
+      }
+      return { star, firstVisit, capture: null, event };
+    }
+    if (firstVisit && !star.home) {
+      const enc = rollSystemEncounter(this);
+      if (enc) {
+        this.state.encounter = { type: enc, starId: star.id };
+        this.state.stats.encounters++;
+        this.addLog(`Contato com algo desconhecido em ${star.name}.`, 'msg');
+      } else {
+        event = rollArrivalEvent(star, this.galaxy, this.armor);
+        if (event) this.applyEvent(event);
+      }
+    }
+    return { star, firstVisit, capture: null, event };
+  }
+
+  private rollHunter(): void {
+    const s = this.state;
+    if (s.ended || s.encounter || this.elapsed < s.hunterNext) return;
+    const p = s.visibility < 30 ? 0.003 : ((s.visibility - 30) / 100) * 0.12;
+    if (Math.random() < p) {
+      s.encounter = { type: 'cacador', starId: s.starId };
+      s.hunterNext = this.elapsed + 8;
+      s.stats.encounters++;
+      this.addLog('Objeto hostil detectado em rota de interceptação.', 'bad');
+    }
+  }
+
+  jump(tx: number, ty: number): JumpResult | ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.state.encounter) return { ok: false, msg: 'Resolva o encontro em andamento primeiro.' };
+    if (this.hasFault('navegacao')) return { ok: false, msg: 'Console de navegação em curto-circuito: conserte na ponte antes de saltar.' };
+    tx = clamp(Math.round(tx), 0, GALAXY_SIZE);
+    ty = clamp(Math.round(ty), 0, GALAXY_SIZE);
+    const p = this.preview(tx, ty);
+    if (p.dist < 1) return { ok: false, msg: 'Você já está nessas coordenadas.' };
+    if (!p.canAfford) return { ok: false, msg: `Energia insuficiente: o salto exige ${p.cost} e você tem ${Math.floor(this.state.energy)}.` };
+
+    const a = Math.random() * Math.PI * 2;
+    const rr = Math.sqrt(Math.random()) * p.radius;
+    const ax = clamp(tx + Math.cos(a) * rr, 0, GALAXY_SIZE);
+    const ay = clamp(ty + Math.sin(a) * rr, 0, GALAXY_SIZE);
+
+    this.state.energy -= p.cost;
+    this.state.stats.jumps++;
+    this.state.stats.distance += p.dist;
+    this.addVisibility(2 + p.dist / 400);
+    const from = { ...this.state.pos };
+    const arr = this.arriveAt(ax, ay);
+    if (arr.star) {
+      const dev = Math.round(Math.hypot(arr.star.x - tx, arr.star.y - ty));
+      this.addLog(`Salto de ${fmtLy(p.dist)} de (${from.x}, ${from.y}) → ${arr.star.name} (${arr.star.x}, ${arr.star.y}). Desvio: ${fmtLy(dev)}.`, 'jump');
+    } else if (!arr.capture) {
+      this.addLog(`Salto de ${fmtLy(p.dist)} terminou no vazio interestelar (${this.state.pos.x}, ${this.state.pos.y}).`, 'bad');
+    }
+    if (!this.state.ended) this.advance(p.years, this.shipFactor);
+    const newFaults = this.state.ended ? [] : this.jumpWear(p.dist, !!arr.capture);
+    // a viagem é feita na criocâmara: você chega descansado
+    this.state.stamina = STAMINA_MAX;
+    this.rollHunter();
+    this.checkStranded();
+    this.changed();
+    return {
+      newFaults,
+      star: arr.star,
+      arrival: { ...this.state.pos },
+      deviation: Math.round(Math.hypot(this.state.pos.x - tx, this.state.pos.y - ty)),
+      event: arr.event,
+      firstVisit: arr.firstVisit,
+      capture: arr.capture,
+      encounter: this.state.encounter,
+    };
+  }
+
+  /** Salto de emergência sem coordenadas (usado na fuga de caçadores). */
+  blindJump(dist: number, angle: number): { capture: Capture | null } {
+    const { x, y } = this.state.pos;
+    const ax = clamp(x + Math.cos(angle) * dist, 200, GALAXY_SIZE - 200);
+    const ay = clamp(y + Math.sin(angle) * dist, 200, GALAXY_SIZE - 200);
+    this.state.stats.jumps++;
+    this.state.stats.distance += dist;
+    const arr = this.arriveAt(ax, ay);
+    this.addLog(`Salto de emergência às cegas: ${fmtLy(dist)}.`, 'jump');
+    if (!this.state.ended) this.advance(0.3 + dist / 800, this.shipFactor);
+    return { capture: arr.capture };
+  }
+
+  private applyEvent(e: GameEvent): void {
+    const s = this.state;
+    if (e.hull) s.hull = clamp(s.hull + e.hull, 0, 100);
+    if (e.energy) s.energy = clamp(s.energy + e.energy, 0, this.energyMax);
+    if (e.materials) s.materials = Math.max(0, s.materials + e.materials);
+    if (e.age) s.age += e.age;
+    if (e.clue) s.clues.push(e.clue);
+    if (EVENT_CODEX[e.title]) progress.discover(EVENT_CODEX[e.title]);
+    this.addLog(`${e.title}.`, e.tone === 'bad' ? 'bad' : e.tone === 'good' ? 'good' : 'info');
+  }
+
+  resolve(choice: string): EncounterOutcome | null {
+    const enc = this.state.encounter;
+    if (!enc || this.state.ended) return null;
+    this.state.encounter = null;
+    const out = resolveEncounter(this, enc, choice);
+    if (enc.type === 'cacador' && !this.state.ended) progress.flag('fuga');
+    if (out.clue) this.state.clues.push(out.clue);
+    this.addLog(`${out.title}.`, out.tone === 'bad' ? 'bad' : out.tone === 'good' ? 'good' : 'info');
+    this.checkEnd();
+    this.checkStranded();
+    this.changed();
+    return out;
+  }
+
+  // ---------- ações no sistema ----------
+
+  private requireSystem(): { sys: StarSystem; visit: VisitInfo } | null {
+    const sys = this.currentSystem;
+    const visit = this.currentVisit;
+    if (!sys || !visit || this.state.ended) return null;
+    return { sys, visit };
+  }
+
+  scan(idx: number): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const lvl = this.scanLevel;
+    const prev = ctx.visit.scans[idx];
+    if (prev !== undefined && prev >= lvl) return { ok: false, msg: 'Este planeta já foi escaneado com o scanner atual.' };
+    if (this.state.energy < 1) return { ok: false, msg: 'Energia insuficiente para o scan.' };
+    const planet = ctx.sys.planets[idx];
+    this.state.energy -= 1;
+    ctx.visit.scans[idx] = lvl;
+    this.state.stats.scans++;
+    this.addVisibility(0.3);
+    const r = this.reading(planet, lvl);
+    if (!planet.gas) ctx.visit.estBest = Math.max(ctx.visit.estBest ?? 0, r.estimate[1]);
+    this.addLog(
+      planet.gas
+        ? `Scan de ${planet.name}: gigante gasoso, inabitável.`
+        : `Scan de ${planet.name}: habitabilidade estimada entre ${r.estimate[0]}% e ${r.estimate[1]}%.`,
+      'info',
+    );
+    this.advance(0.02);
+    this.changed();
+    return { ok: true, msg: `Scan orbital de ${planet.name} concluído.` };
+  }
+
+  probe(idx: number): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const planet = ctx.sys.planets[idx];
+    if (planet.gas) return { ok: false, msg: 'Não há superfície para pousar em um gigante gasoso.' };
+    if (ctx.visit.probed.includes(idx)) return { ok: false, msg: 'Uma sonda já analisou este planeta.' };
+    const cost = this.probeCost;
+    if (this.state.materials < cost) return { ok: false, msg: `Materiais insuficientes: a sonda exige ${cost}.` };
+    this.state.materials -= cost;
+    ctx.visit.probed.push(idx);
+    ctx.visit.scans[idx] = Math.max(ctx.visit.scans[idx] ?? 0, this.scanLevel);
+    ctx.visit.best = Math.max(ctx.visit.best ?? 0, planet.habit);
+    this.state.stats.probes++;
+    this.addVisibility(1);
+    this.addLog(`Sonda em ${planet.name}: habitabilidade confirmada de ${planet.habit}%.`, planet.habit >= 70 ? 'good' : 'info');
+    this.advance(0.15);
+    this.changed();
+    return { ok: true, msg: `Sonda pousou em ${planet.name}: ${planet.habit}% de habitabilidade.` };
+  }
+
+  canMine(planet: Planet): boolean {
+    return !planet.gas && planet.tempC < 450 && planet.pressure < 15;
+  }
+
+  usesLeft(key: string, max: number): number {
+    const v = this.currentVisit;
+    return v ? Math.max(0, max - (v.used[key] ?? 0)) : 0;
+  }
+
+  /** Desce com o módulo de pouso: gasta energia e consome um dos pousos do planeta. */
+  land(idx: number): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const planet = ctx.sys.planets[idx];
+    if (!planet || !this.canMine(planet)) return { ok: false, msg: 'Condições extremas demais para pousar.' };
+    const key = `m${idx}`;
+    if (this.usesLeft(key, LANDINGS) <= 0) return { ok: false, msg: 'Os depósitos acessíveis deste planeta se esgotaram.' };
+    const suit = this.suitCheck(planet);
+    if (!suit.ok) return { ok: false, msg: suit.why };
+    const tired = this.landStamina(planet);
+    if (this.state.stamina < tired) return { ok: false, msg: `Você está exausto (disposição ${Math.floor(this.state.stamina)}/${tired}). Salte para descansar na criocâmara durante a viagem, ou durma na criocâmara.` };
+    if (this.state.energy < LANDING_COST) return { ok: false, msg: `O módulo de pouso precisa de ${LANDING_COST} de energia.` };
+    ctx.visit.used[key] = (ctx.visit.used[key] ?? 0) + 1;
+    this.state.energy -= LANDING_COST;
+    this.state.stamina = Math.max(0, this.state.stamina - tired);
+    this.addLog(`Pouso em ${planet.name} com o módulo de pouso.`, 'info');
+    if (planet.dilation) {
+      progress.discover('ev:dilatacao');
+      const yrs = r1(planet.dilation * 0.3);
+      this.advance(yrs, 0.002);
+      this.addLog(`Descida e subida no poço gravitacional de ${planet.name}: ${fmtNum(yrs)} anos na Terra.`, 'bad');
+    }
+    this.advance(0.04);
+    this.changed();
+    return { ok: true, msg: `Pouso em ${planet.name}.` };
+  }
+
+  /** Quantos planetas o robô ainda pode minerar neste sistema. */
+  robotSlots(): number {
+    const v = this.currentVisit;
+    if (!v || !this.currentSystem) return 0;
+    return Math.max(0, this.state.upgrades.robo - (v.used.robot ?? 0));
+  }
+
+  /** Planetas que o robô consegue minerar aqui: rochosos, condições toleráveis e ainda não visitados por ele neste sistema. Os pousos dele não gastam os seus. */
+  robotTargets(): Planet[] {
+    const sys = this.currentSystem;
+    if (!sys) return [];
+    const v = this.currentVisit;
+    return sys.planets.filter((p) => !p.gas && p.special !== 'terra' && this.canMine(p) && !v?.used[`rb${p.index}`]);
+  }
+
+  /** O robô minerador desce e trabalha nos melhores planetas disponíveis. */
+  robotRun(only?: number[]): ActionResult & { gain: number; planets: string[]; years: number } {
+    const none = (msg: string) => ({ ok: false, msg, gain: 0, planets: [] as string[], years: 0 });
+    if (this.state.ended) return none('Missão encerrada.');
+    if (!this.state.upgrades.robo) return none('O robô ainda não foi construído.');
+    const ctx = this.requireSystem();
+    if (!ctx) return none('Não há planetas aqui.');
+    const slots = this.robotSlots();
+    if (slots <= 0) return none(`${this.robotName} já minerou o máximo de planetas neste sistema.`);
+    const targets = this.robotTargets()
+      .filter((p) => (only ? only.includes(p.index) : !p.dilation))
+      .sort((a, b) => Number(b.kind === 'lava' || b.kind === 'arido') - Number(a.kind === 'lava' || a.kind === 'arido'))
+      .slice(0, slots);
+    if (!targets.length) {
+      if (only?.some((i) => ctx.visit.used[`rb${i}`])) return none(`${this.robotName} já minerou esse planeta neste sistema.`);
+      return none(only ? `${this.robotName} não consegue minerar esse planeta.` : 'Nenhum planeta rochoso que o robô consiga minerar aqui.');
+    }
+    let gain = 0;
+    const bag: ResBag = {};
+    for (const p of targets) {
+      ctx.visit.used[`rb${p.index}`] = 1;
+      gain += Math.round((irand(9, 15) + (p.kind === 'lava' || p.kind === 'arido' ? 3 : 0)) * (p.dilation ? 1.6 : 1));
+      const b = this.planetRes(p, false, true);
+      if (p.dilation) b.cristal = (b.cristal ?? 0) + 1;
+      for (const id of RES_IDS) if (b[id]) bag[id] = (bag[id] ?? 0) + b[id]!;
+    }
+    const resGot = this.gainRes(bag);
+    const years = r1(targets.reduce((t, p) => t + (p.dilation ?? 0) * 0.8, 0));
+    if (years > 0) this.advance(years, 0);
+    ctx.visit.used.robot = (ctx.visit.used.robot ?? 0) + targets.length;
+    this.state.materials += gain;
+    this.addVisibility(0.3 * targets.length);
+    const names = targets.map((p) => p.name);
+    this.addLog(`Robô minerador trabalhou em ${names.join(', ')}: +${gain} materiais${resGot ? ` ${resGot}` : ''}.`, 'good');
+    this.advance(0.03);
+    this.changed();
+    if (years > 0) this.addLog(`O robô trabalhou perto do horizonte: ${fmtNum(years)} anos se passaram na Terra.`, 'bad');
+    return { ok: true, msg: `🤖 Robô minerador: +${gain} materiais${resGot ? ` ${resGot}` : ''} (${names.join(', ')}).${years ? ` ⏳ +${String(years).replace('.', ',')} anos na Terra.` : ''}`.replace('🤖 Robô minerador', `🤖 ${this.robotName}`), gain, planets: names, years };
+  }
+
+  /** O traje rompeu na superfície: o cabo do módulo puxa o astronauta de volta, com semanas de recuperação. */
+  suitBreach(idx: number): void {
+    const planet = this.currentSystem?.planets[idx];
+    this.addLog(`Traje rompido em ${planet?.name ?? 'superfície'}: resgate de emergência e recuperação na enfermaria.`, 'bad');
+    this.advance(0.25);
+    this.changed();
+  }
+
+  /** Extrai um depósito de minério na superfície (o jogador precisa estar lá, de traje). */
+  mineDeposit(idx: number, rich = false): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const planet = ctx.sys.planets[idx];
+    const cost = this.mineStamina(planet);
+    if (this.state.stamina < cost) return { ok: false, msg: 'Exausto demais para quebrar mais rocha. Volte ao módulo e salte para descansar.' };
+    this.state.stamina = Math.max(0, this.state.stamina - cost);
+    let gain = irand(4, 8);
+    if (planet.kind === 'lava' || planet.kind === 'arido') gain += 2;
+    if (rich) gain = Math.round(gain * 1.8);
+    const bag = this.planetRes(planet, rich);
+    if (planet.dilation) {
+      // forças de maré trazem à tona o que estava fundo
+      gain = Math.round(gain * (1 + Math.min(1.2, planet.dilation / 4)));
+      bag.cristal = (bag.cristal ?? 0) + (planet.dilation >= 2 ? irand(1, 2) : 1);
+      if (rich && planet.dilation >= 2) bag.liga = (bag.liga ?? 0) + 1;
+    }
+    this.state.materials += gain;
+    const resGot = this.gainRes(bag);
+    this.addVisibility(0.4);
+    let extra = '';
+    if (planet.radiation >= 2 && Math.random() < 0.3) {
+      const d = Math.round(irand(2, 5) * this.armor);
+      this.state.hull = clamp(this.state.hull - d, 0, 100);
+      extra = ` A radiação da superfície causou ${d}% de dano.`;
+    }
+    this.addLog(`Depósito ${rich ? 'rico ' : ''}extraído em ${planet.name}: +${gain} materiais${resGot ? ` ${resGot}` : ''}.${extra}`, 'info');
+    this.advance(0.06);
+    this.changed();
+    return { ok: true, msg: `+${gain} materiais${resGot ? ` ${resGot}` : ''}.${extra}` };
+  }
+
+  mineBelt(): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    if (!ctx.sys.belt) return { ok: false, msg: 'Não há cinturão de asteroides aqui.' };
+    if (this.usesLeft('belt', 3) <= 0) return { ok: false, msg: 'O cinturão já foi explorado ao máximo.' };
+    ctx.visit.used.belt = (ctx.visit.used.belt ?? 0) + 1;
+    const gain = irand(14, 28);
+    this.state.materials += gain;
+    const iceGot = this.gainRes({ gelo: irand(1, 3) });
+    this.addVisibility(1);
+    let extra = '';
+    if (Math.random() < 0.3) {
+      const d = Math.round(irand(3, 9) * this.armor);
+      this.state.hull = clamp(this.state.hull - d, 0, 100);
+      extra = ` Uma colisão causou ${d}% de dano.`;
+    }
+    this.addLog(`Mineração no cinturão de asteroides: +${gain} materiais ${iceGot}.${extra}`, 'info');
+    this.advance(0.25);
+    this.changed();
+    return { ok: true, msg: `+${gain} materiais ${iceGot} do cinturão.${extra}` };
+  }
+
+  scoop(idx: number): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const planet = ctx.sys.planets[idx];
+    if (!planet.gas) return { ok: false, msg: 'Só é possível coletar matéria exótica em gigantes gasosos.' };
+    const key = `g${idx}`;
+    if (this.usesLeft(key, 2) <= 0) return { ok: false, msg: 'A alta atmosfera deste gigante já foi drenada.' };
+    if (this.state.energy >= this.energyMax) return { ok: false, msg: 'Tanque de energia cheio.' };
+    ctx.visit.used[key] = (ctx.visit.used[key] ?? 0) + 1;
+    let gain = irand(18, 34);
+    if (ctx.sys.star.region === 'nebulosa') gain = Math.round(gain * 1.5);
+    const before = this.state.energy;
+    this.state.energy = Math.min(this.energyMax, this.state.energy + gain);
+    const got = Math.round(this.state.energy - before);
+    this.addVisibility(2);
+    this.addLog(`Coleta atmosférica em ${planet.name}: +${got} energia.`, 'info');
+    this.advance(0.25);
+    this.changed();
+    return { ok: true, msg: `+${got} de energia coletada em ${planet.name}.` };
+  }
+
+  harvestStar(): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    if (!this.state.upgrades.coletor) return { ok: false, msg: 'Requer o upgrade Coletor Estelar.' };
+    if (this.usesLeft('star', 1) <= 0) return { ok: false, msg: 'A coroa desta estrela já foi coletada.' };
+    if (this.state.energy >= this.energyMax) return { ok: false, msg: 'Tanque de energia cheio.' };
+    ctx.visit.used.star = 1;
+    const cls = ctx.sys.star.cls;
+    const base = cls === 'X' ? irand(55, 80) : cls === 'O' || cls === 'B' ? irand(45, 65) : cls === 'M' || cls === 'D' ? irand(15, 25) : irand(25, 42);
+    const before = this.state.energy;
+    this.state.energy = Math.min(this.energyMax, this.state.energy + base);
+    const got = Math.round(this.state.energy - before);
+    const d = Math.round(irand(4, 10) * STAR_INFO[cls].size * this.armor);
+    this.state.hull = clamp(this.state.hull - d, 0, 100);
+    this.addVisibility(12);
+    this.addLog(`Coleta estelar em ${ctx.sys.star.name}: +${got} energia, ${d}% de dano ao casco.`, 'info');
+    this.advance(0.3);
+    this.changed();
+    return { ok: true, msg: `+${got} de energia da coroa estelar (${d}% de dano ao casco, assinatura alta).` };
+  }
+
+  nearBlackHole(): { bh: BlackHole; d: number } | null {
+    const { x, y } = this.state.pos;
+    for (const bh of this.galaxy.blackHoles) {
+      const d = Math.hypot(bh.x - x, bh.y - y);
+      if (d < bh.r * 1.6) return { bh, d };
+    }
+    return null;
+  }
+
+  penrose(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    const near = this.nearBlackHole();
+    if (!near) return { ok: false, msg: 'Nenhum buraco negro por perto.' };
+    if (this.state.bhUsed.includes(near.bh.id)) return { ok: false, msg: 'A ergosfera deste buraco negro já foi explorada.' };
+    if (this.state.energy >= this.energyMax) return { ok: false, msg: 'Tanque de energia cheio.' };
+    this.state.bhUsed.push(near.bh.id);
+    const sm = near.bh.supermassive;
+    const gain = sm ? irand(60, 90) : irand(35, 55);
+    const before = this.state.energy;
+    this.state.energy = Math.min(this.energyMax, this.state.energy + gain);
+    const got = Math.round(this.state.energy - before);
+    const dmg = Math.round(irand(8, 18) * this.armor * (sm ? 1.5 : 1));
+    this.state.hull = clamp(this.state.hull - dmg, 0, 100);
+    this.addVisibility(6);
+    this.addLog(`Processo de Penrose em ${near.bh.name}: +${got} energia, casco −${dmg}%.`, 'info');
+    this.advance(0.3, 0.3);
+    this.changed();
+    return { ok: true, msg: `+${got} de energia roubada da rotação de ${near.bh.name} (casco −${dmg}%).` };
+  }
+
+  repair(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.state.hull >= 100) return { ok: false, msg: 'O casco está íntegro.' };
+    if (this.state.materials < 5) return { ok: false, msg: 'Reparar exige 5 materiais.' };
+    this.state.materials -= 5;
+    this.state.hull = Math.min(100, this.state.hull + 20);
+    this.addLog('Reparos no casco: +20%.', 'info');
+    this.advance(0.08);
+    this.changed();
+    return { ok: true, msg: 'Casco reparado (+20%).' };
+  }
+
+  emergencyEnergy(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.state.energy >= 15) return { ok: false, msg: 'Só disponível com menos de 15 de energia.' };
+    if (this.state.hull <= 20) return { ok: false, msg: 'O casco não suportaria a sobrecarga.' };
+    this.state.hull -= 20;
+    this.state.energy = Math.min(this.energyMax, this.state.energy + 15);
+    this.addVisibility(4);
+    this.addLog('Sobrecarga do núcleo: casco convertido em energia (−20% casco, +15 energia).', 'bad');
+    this.advance(0.05);
+    this.changed();
+    return { ok: true, msg: 'Sobrecarga concluída: +15 energia, −20% casco.' };
+  }
+
+  goDark(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.state.visibility < 1) return { ok: false, msg: 'A assinatura já é praticamente nula.' };
+    const before = this.state.visibility;
+    this.state.visibility = Math.max(0, this.state.visibility - 20);
+    this.addLog('Silêncio de rádio: um ano com sistemas no mínimo.', 'info');
+    this.advance(1, 1);
+    this.changed();
+    return { ok: true, msg: `Um ano em silêncio absoluto. Assinatura ${Math.round(before)} → ${Math.round(this.state.visibility)}.` };
+  }
+
+  // ---------- recursos especiais ----------
+
+  hasRes(bag: ResBag): boolean {
+    return RES_IDS.every((id) => (this.state.res[id] ?? 0) >= (bag[id] ?? 0));
+  }
+
+  private payRes(bag: ResBag): void {
+    for (const id of RES_IDS) if (bag[id]) this.state.res[id] -= bag[id]!;
+  }
+
+  private gainRes(bag: ResBag): string {
+    const got: string[] = [];
+    for (const id of RES_IDS) {
+      const n = bag[id] ?? 0;
+      if (n > 0) {
+        this.state.res[id] += n;
+        got.push(`+${n} ${RES_INFO[id].icon}`);
+      }
+    }
+    return got.join(' ');
+  }
+
+  /** Recursos especiais que um planeta dá ao ser minerado. */
+  private planetRes(planet: Planet, rich: boolean, robot = false): ResBag {
+    const bag: ResBag = {};
+    const k = planet.kind;
+    if (rich) bag.cristal = irand(1, 2);
+    else if ((k === 'lava' || k === 'arido') && Math.random() < (robot ? 0.6 : 0.4)) bag.cristal = 1;
+    if (k === 'gelado' || k === 'oceanico') bag.gelo = robot ? irand(1, 2) : irand(1, 2);
+    else if ((k === 'deserto' || k === 'terrestre') && Math.random() < 0.25) bag.gelo = 1;
+    return bag;
+  }
+
+  // ---------- traje e disposição ----------
+
+  get suitRange(): [number, number] {
+    return SUIT_RANGE[this.state.upgrades.traje];
+  }
+
+  /** O traje atual aguenta pisar neste planeta? */
+  suitCheck(planet: Planet): { ok: boolean; why: string; need: number } {
+    const t = planet.tempC;
+    const [lo, hi] = this.suitRange;
+    if (t >= lo && t <= hi) return { ok: true, why: '', need: this.state.upgrades.traje };
+    const need = SUIT_RANGE.findIndex(([a, b]) => t >= a && t <= b);
+    const word = t < lo ? 'frio' : 'quente';
+    return {
+      ok: false,
+      need,
+      why: need < 0
+        ? `${Math.round(t)} °C: ${word} demais para qualquer traje.`
+        : `${Math.round(t)} °C: ${word} demais para o seu traje (precisa do Traje EVA nível ${need}, no armário da eclusa).`,
+    };
+  }
+
+  /** Quanto o traje desgasta por segundo na superfície (0 = confortável). */
+  suitStress(planet: Planet): number {
+    const t = planet.tempC;
+    const [lo, hi] = this.suitRange;
+    const [clo, chi] = SUIT_COMFORT;
+    let f = 0;
+    if (t > chi) f = (t - chi) / Math.max(1, hi - chi);
+    else if (t < clo) f = (clo - t) / Math.max(1, clo - lo);
+    return Math.round(Math.min(1, f) * 3 * 10) / 10;
+  }
+
+  /** Disposição gasta num pouso: gravidade, calor/frio extremos e escuridão cansam mais. */
+  landStamina(planet: Planet): number {
+    const t = planet.tempC;
+    let c = 22;
+    c += Math.max(0, planet.gravity - 1) * 22;
+    if (t > 120 || t < -100) c += 8;
+    if (t > 250 || t < -180) c += 8;
+    if (this.planetDark(planet) > 0.5) c += 5;
+    return Math.round(c);
+  }
+
+  mineStamina(planet: Planet): number {
+    return Math.round(5 + Math.max(0, planet.gravity - 1) * 4);
+  }
+
+  /** Quão escuro é o planeta (0 = dia claro, 1 = noite eterna), pela luz que chega da estrela. */
+  planetDark(planet: Planet): number {
+    const sys = this.currentSystem;
+    if (!sys) return 0;
+    const flux = sys.luminosity / (planet.orbit * planet.orbit);
+    if (flux >= 0.15) return 0;
+    return Math.min(1, Math.log10(0.15 / flux) / 1.6);
+  }
+
+  /** Dormir na criocâmara sem saltar: recupera, mas o tempo passa. */
+  rest(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.state.stamina >= STAMINA_MAX) return { ok: false, msg: 'Você já está descansado.' };
+    this.state.stamina = Math.min(STAMINA_MAX, this.state.stamina + 50);
+    this.addLog('Seis meses de sono na criocâmara: disposição recuperada.', 'info');
+    this.advance(0.5, 0.15);
+    this.changed();
+    return { ok: true, msg: 'Você dormiu 6 meses na criocâmara: +50 de disposição.' };
+  }
+
+  // ---------- robô e segredos ----------
+
+  get robotName(): string {
+    return this.state.robotName?.trim() || 'Robô minerador';
+  }
+
+  renameRobot(name: string): ActionResult {
+    const n = name.trim().slice(0, 18);
+    if (!n) return { ok: false, msg: 'Dê um nome ao robô.' };
+    this.state.robotName = n;
+    this.addLog(`O robô minerador agora se chama ${n}.`, 'info');
+    this.changed();
+    return { ok: true, msg: `🤖 ${n} pronto para o trabalho.` };
+  }
+
+  /** Nome secreto: o robô vira laranja e branco. */
+  get robotIsOrange(): boolean {
+    return (this.state.robotName ?? '').trim().toLowerCase() === 'chopper';
+  }
+
+  /** Todos os módulos da nave no nível máximo? */
+  get allMaxed(): boolean {
+    return UPGRADES.every((u) => this.state.upgrades[u.id] >= u.costs.length);
+  }
+
+  /** Projeto secreto: o robô de nome secreto + a nave inteira no máximo. */
+  get lightspeedUnlocked(): boolean {
+    return this.robotIsOrange && this.allMaxed && this.state.upgrades.robo > 0;
+  }
+
+  readonly lightspeedCost = { materials: 120, res: { cristal: 5, gelo: 4, liga: 3 } as ResBag, energy: 60 };
+
+  buildLightspeed(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (!this.lightspeedUnlocked) return { ok: false, msg: 'Projeto desconhecido.' };
+    if (this.state.lightspeed) return { ok: false, msg: 'Já instalado.' };
+    const c = this.lightspeedCost;
+    if (this.state.materials < c.materials || !this.hasRes(c.res)) return { ok: false, msg: `Faltam recursos: ${resText(c.res, c.materials)}.` };
+    this.state.materials -= c.materials;
+    this.payRes(c.res);
+    this.state.lightspeed = true;
+    this.addLog('Instalado: Jump to Lightspeed. A Aurora agora salta direto para a velocidade da luz, sem buraco de minhoca.', 'good');
+    this.advance(0.2);
+    this.changed();
+    return { ok: true, msg: '⚡ Jump to Lightspeed instalado.' };
+  }
+
+  /** O salto secreto só funciona no vazio fora da galáxia (ainda dentro do mapa). */
+  lightspeedTarget(tx: number, ty: number): { ok: boolean; why: string } {
+    if (!this.state.lightspeed) return { ok: false, why: 'Jump to Lightspeed não instalado.' };
+    if (tx < 0 || ty < 0 || tx > GALAXY_SIZE || ty > GALAXY_SIZE) return { ok: false, why: 'Fora do mapa.' };
+    if (this.galaxy.radius(tx, ty) < GALAXY_SIZE * 0.49) return { ok: false, why: 'O destino precisa estar fora da galáxia, no vazio além da borda.' };
+    if (this.galaxy.nearestStar(tx, ty, SNAP_RADIUS)) return { ok: false, why: 'Há uma estrela perto demais: escolha um ponto totalmente vazio.' };
+    if (this.state.energy < this.lightspeedCost.energy) return { ok: false, why: `O salto exige ${this.lightspeedCost.energy} de energia.` };
+    return { ok: true, why: '' };
+  }
+
+  lightspeedJump(tx: number, ty: number): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    const t = this.lightspeedTarget(tx, ty);
+    if (!t.ok) return { ok: false, msg: t.why };
+    this.state.energy -= this.lightspeedCost.energy;
+    this.state.pos = { x: Math.round(tx), y: Math.round(ty) };
+    this.state.starId = null;
+    this.state.stats.jumps++;
+    this.addLog('Jump to Lightspeed: a Aurora deixou a Via Láctea.', 'good');
+    this.finish('guerra', undefined, { robotName: this.robotName });
+    return { ok: true, msg: 'Velocidade da luz!' };
+  }
+
+  /** Tempo real na superfície de um planeta com dilatação temporal (chamado a cada poucos segundos). */
+  surfaceTime(idx: number, seconds: number): number {
+    const planet = this.currentSystem?.planets[idx];
+    if (!planet?.dilation || this.state.ended) return 0;
+    const yrs = (planet.dilation * seconds) / 60;
+    this.advance(yrs, 0.0005);
+    this.changed();
+    return yrs;
+  }
+
+  // ---------- ruínas alienígenas ----------
+
+  /** Raro: alguns planetas rochosos guardam ruínas de uma civilização antiga. */
+  hasRuins(planet: Planet): boolean {
+    if (planet.gas || planet.special === 'terra' || !this.canMine(planet)) return false;
+    if (this.currentVisit?.used[`r${planet.index}`]) return false;
+    const roll = (Math.imul(planet.seed ^ 0x5bd1e995, 2654435761) >>> 0) / 4294967296;
+    return roll < 0.16;
+  }
+
+  exploreRuins(idx: number): ActionResult & { clue?: Clue; liga: number; text: string } {
+    const ctx = this.requireSystem();
+    const fail = (msg: string) => ({ ok: false, msg, liga: 0, text: '' });
+    if (!ctx) return fail('Nenhum sistema ao alcance.');
+    const planet = ctx.sys.planets[idx];
+    if (!planet || !this.hasRuins(planet)) return fail('Não há nada aqui.');
+    ctx.visit.used[`r${idx}`] = 1;
+    progress.discover('ev:ruinas');
+    progress.flag('ruinas');
+    const liga = irand(2, 3);
+    const mat = irand(6, 12);
+    this.state.res.liga += liga;
+    this.state.materials += mat;
+    const { x, y } = this.state.pos;
+    const eden = this.galaxy.nearestEden(x, y);
+    let clue: Clue;
+    let text: string;
+    if (Math.random() < 0.5) {
+      const r = 480;
+      const a = rand(0, Math.PI * 2);
+      const off = rand(0, r * 0.5);
+      clue = { kind: 'circle', x: Math.round(eden.x + Math.cos(a) * off), y: Math.round(eden.y + Math.sin(a) * off), r, label: `Mapa das ruínas de ${planet.name}` };
+      text = 'No centro das ruínas, um monólito projeta um mapa estelar. Uma região pulsa sem parar, como se dissesse “lá”. A área foi marcada no seu mapa.';
+    } else {
+      const ang = Math.atan2(eden.y - y, eden.x - x) + rand(-0.1, 0.1);
+      const dist = Math.hypot(eden.x - x, eden.y - y) * rand(0.88, 1.12);
+      clue = { kind: 'bearing', x, y, angle: ang, spread: 0.18, dist, label: `Inscrição em ${planet.name}` };
+      text = 'As paredes estão cobertas de inscrições. O tradutor reconhece uma seta repetida dezenas de vezes, sempre apontando para a mesma direção do céu. A direção foi marcada no seu mapa.';
+    }
+    this.state.clues.push(clue);
+    this.addVisibility(0.5);
+    this.addLog(`Ruínas alienígenas em ${planet.name}: +${liga} liga alienígena, +${mat} materiais e uma pista.`, 'good');
+    this.advance(0.08);
+    this.changed();
+    return { ok: true, msg: `⟁ Ruínas exploradas: +${liga} 🔷 liga alienígena, +${mat} materiais.`, clue, liga, text };
+  }
+
+  // ---------- avarias ----------
+
+  hasFault(id: FaultId): boolean {
+    return this.state.faults?.includes(id) ?? false;
+  }
+
+  /** Desgaste do salto: efeitos das avarias ativas e chance de uma nova. */
+  private jumpWear(dist: number, captured: boolean): FaultId[] {
+    const s = this.state;
+    if (this.hasFault('suporte')) {
+      s.age += 0.5;
+      this.addLog('Suporte de vida falhando: o ar rarefeito cobrou mais 6 meses do seu corpo.', 'bad');
+    }
+    if (this.hasFault('casco')) {
+      s.hull = clamp(s.hull - 6, 0, 100);
+      this.addLog('A rachadura no casco aumentou durante o salto: −6% de casco.', 'bad');
+    }
+    const out: FaultId[] = [];
+    if (s.stats.jumps < 2 || s.faults.length >= 2) return out;
+    const chance = Math.min(0.5, 0.1 + dist / 5000 + (captured ? 0.45 : 0));
+    if (Math.random() >= chance) return out;
+    const free = FAULT_IDS.filter((f) => !s.faults.includes(f));
+    const f = free[Math.floor(Math.random() * free.length)];
+    s.faults.push(f);
+    out.push(f);
+    this.addLog(`AVARIA: ${FAULTS[f].name} (${FAULTS[f].where}). ${FAULTS[f].effect}`, 'bad');
+    this.checkEnd();
+    return out;
+  }
+
+  /** Conserta uma avaria (o jogador precisa estar na estação). */
+  fixFault(id: FaultId, improvise: boolean): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (!this.hasFault(id)) return { ok: false, msg: 'Nada para consertar aqui.' };
+    const f = FAULTS[id];
+    const mat = improvise ? f.improv : f.fix.materials;
+    if (this.state.materials < mat) return { ok: false, msg: `O conserto exige ${mat} materiais.` };
+    if (!improvise && !this.hasRes(f.fix.res)) return { ok: false, msg: `Faltam recursos: ${resText(f.fix.res)}.` };
+    this.state.materials -= mat;
+    if (!improvise) this.payRes(f.fix.res);
+    this.state.faults = this.state.faults.filter((x) => x !== id);
+    progress.flag(improvise ? 'gambiarra' : 'conserto');
+    if (improvise) progress.flag('conserto');
+    this.addLog(`Avaria consertada: ${f.name}${improvise ? ' (gambiarra)' : ''}.`, 'good');
+    this.advance(0.05);
+    this.changed();
+    return { ok: true, msg: `🔧 ${f.name}: consertado.` };
+  }
+
+  buyUpgrade(id: UpgradeId): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    const def = upgradeDef(id);
+    const lvl = this.state.upgrades[id];
+    if (lvl >= def.costs.length) return { ok: false, msg: 'Nível máximo atingido.' };
+    const cost = def.costs[lvl];
+    const extra = def.res?.[lvl] ?? {};
+    if (this.state.materials < cost) return { ok: false, msg: `Faltam ${cost - this.state.materials} materiais.` };
+    if (!this.hasRes(extra)) return { ok: false, msg: `Faltam recursos: ${resText(extra)}.` };
+    this.state.materials -= cost;
+    this.payRes(extra);
+    this.state.upgrades[id] = lvl + 1;
+    this.addLog(`Upgrade instalado: ${def.name} (nível ${lvl + 1}).`, 'good');
+    this.advance(0.1);
+    this.changed();
+    return { ok: true, msg: `${def.name} → nível ${lvl + 1}.` };
+  }
+
+  /** Chance de a declaração ser interceptada ("a floresta escuta"). */
+  exposureRisk(mode: DeclareMode): number {
+    const v = this.state.visibility / 100;
+    if (mode === 'feixe') return Math.min(0.2, v * 0.15);
+    return Math.min(0.95, 0.2 + v * 0.6 + (this.state.pact ? 0.3 : 0));
+  }
+
+  declare(idx: number, mode: DeclareMode): ActionResult {
+    const ctx = this.requireSystem();
+    if (!ctx) return { ok: false, msg: 'Nenhum sistema ao alcance.' };
+    const planet = ctx.sys.planets[idx];
+    if (planet.special === 'terra') return { ok: false, msg: 'A Terra está morrendo. Por isso você partiu.' };
+    if (!ctx.visit.probed.includes(idx)) return { ok: false, msg: 'É preciso confirmar com uma sonda antes de declarar.' };
+    if (planet.habit < 70) return { ok: false, msg: 'Habitabilidade baixa demais para sustentar a humanidade.' };
+    if (mode === 'feixe') {
+      if (!this.state.upgrades.feixe) return { ok: false, msg: 'Requer o Transmissor de Feixe Estreito.' };
+      if (this.state.energy < 25) return { ok: false, msg: 'O feixe estreito exige 25 de energia.' };
+      this.state.energy -= 25;
+    }
+    const exposed = Math.random() < this.exposureRisk(mode);
+    this.addLog(`${planet.name} declarado como Nova Terra (${mode === 'feixe' ? 'feixe estreito' : 'transmissão aberta'}).`, 'good');
+    this.finish(exposed ? 'exposta' : planet.habit >= 90 ? 'vitoria' : 'agridoce', planet);
+    this.changed();
+    return { ok: true, msg: 'Coordenadas transmitidas.' };
+  }
+
+  checkStranded(): void {
+    if (this.state.ended || this.state.encounter) return;
+    const minCost = this.jumpCost(60);
+    if (this.state.energy >= minCost) return;
+    const sys = this.currentSystem;
+    if (sys) {
+      const canScoop = sys.planets.some((p, i) => p.gas && this.usesLeft(`g${i}`, 2) > 0);
+      const canStar = this.state.upgrades.coletor > 0 && this.usesLeft('star', 1) > 0;
+      if (canScoop || canStar) return;
+    }
+    const near = this.nearBlackHole();
+    if (near && !this.state.bhUsed.includes(near.bh.id)) return;
+    if (this.state.hull > 20 && this.state.energy < 15) return;
+    this.finish('perdido');
+  }
+
+  telescopeInfo(star: Star): { planets: number; rockyHZ: boolean; o2: boolean } | null {
+    const lvl = this.state.upgrades.telescopio;
+    if (lvl === 0) return null;
+    const sys = this.system(star);
+    const rockyHZ = sys.planets.some((p) => !p.gas && p.inHZ);
+    let o2 = false;
+    if (lvl >= 2) {
+      const real = sys.planets.some((p) => !p.gas && p.atm === 'n2o2' && p.tempC > -20 && p.tempC < 60);
+      const noise = hash32(star.id, this.state.seed, 5) / 4294967296 < 0.12;
+      o2 = real || noise;
+    }
+    return { planets: sys.planets.length, rockyHZ, o2 };
+  }
+}
+
+export const LANDINGS = 2;
+export const STAMINA_MAX = 100;
+export const LANDING_COST = 2;
+/** Depósitos de minério por pouso. */
+export const DEPOSITS = 3;
+
+export function fmtYears(y: number): string {
+  if (y < 1) {
+    const m = Math.round(y * 12);
+    if (m < 1) return `${Math.max(1, Math.round(y * 52))} sem.`;
+    return `${m} ${m === 1 ? 'mês' : 'meses'}`;
+  }
+  return `${r1(y).toLocaleString('pt-BR')} anos`;
+}
