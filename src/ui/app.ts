@@ -354,7 +354,7 @@ export class App {
       stat('Assinatura', `${g.visibilityLabel()} · ${Math.round(s.visibility)}`, bar(s.visibility, 100, 'vis'), s.visibility >= 60),
       stat('Posição', `${s.pos.x}, ${s.pos.y}`),
       h('div', { class: 'hud-actions' },
-        h('button', { class: 'icon-btn', title: 'Terminal de status (T)', onclick: () => { audio.click(); openStatusTerminal(this); } }, '▤'),
+        h('button', { class: 'icon-btn text-btn', title: 'Terminal de status (T)', onclick: () => { audio.click(); openStatusTerminal(this); } }, '▤ Status'),
         h('button', { class: 'icon-btn', title: 'Som', onclick: () => { audio.init(); audio.setMuted(!audio.muted); this.renderHud(); } }, audio.muted ? '∅' : '♪'),
         h('button', { class: 'icon-btn', title: 'Menu', onclick: () => this.showMenu() }, '☰'),
       ),

@@ -52,6 +52,7 @@ p { line-height: 1.5; margin: 0 0 10px; }
 .small-btn { padding: 6px 12px; font-size: 13px; margin-top: 8px; }
 .tiny-btn { padding: 4px 9px; font-size: 11.5px; }
 .icon-btn { background: transparent; border: 1px solid var(--line); border-radius: 8px; width: 34px; height: 34px; cursor: pointer; }
+.icon-btn.text-btn { width: auto; padding: 0 10px; font-size: 13px; white-space: nowrap; }
 .icon-btn:hover { background: rgba(255,255,255,.06); }
 
 /* ---------- título ---------- */
@@ -353,6 +354,7 @@ p { line-height: 1.5; margin: 0 0 10px; }
   .stat-value { font-size: 12.5px; }
   .hud-actions { position: sticky; right: 0; padding: 0 0 0 8px; background: #090b1b; box-shadow: -12px 0 12px #090b1b; padding-right: 8px; }
   .icon-btn { width: 38px; height: 38px; }
+  .icon-btn.text-btn { width: auto; }
 
   .tabs { padding: 0; gap: 0; scrollbar-width: none; }
   .tab { flex: 1 0 auto; justify-content: center; padding: 11px 10px; font-size: 13px; }
