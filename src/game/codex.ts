@@ -173,6 +173,7 @@ export const ENDINGS: EndingDef[] = [
   { kind: 'perdido', title: 'À deriva', icon: '⊶', tone: 'bad', summary: 'Sem energia para saltar e sem como coletar mais, a Aurora ficou imóvel entre as estrelas.', hint: 'Fique sem energia longe de qualquer fonte.' },
   { kind: 'buraco_negro', title: 'O horizonte', icon: '●', tone: 'bad', summary: 'A saída do buraco de minhoca se abriu além do horizonte de eventos.', hint: 'Salte para dentro de um buraco negro.' },
   { kind: 'floresta', title: 'A floresta respondeu', icon: '☄︎', tone: 'bad', summary: 'Um caçador encontrou a Aurora.', hint: 'Faça barulho demais e não consiga fugir.' },
+  { kind: 'paralelo', title: 'Universo Paralelo', icon: '◎', tone: 'good', secret: true, summary: 'Sob o gelo de enxofre de Io, um portal deixado por uma entidade antiga levou você a um universo onde a Terra nunca adoeceu.', hint: 'Final secreto. Algo espera sob uma lua de Júpiter.' },
   { kind: 'guerra', title: 'Guerra nas estrelas', icon: '✦', tone: 'good', secret: true, summary: 'A Aurora deixou a Via Láctea na velocidade da luz e encontrou uma Terra entre as galáxias… e uma guerra antiga.', hint: 'Final secreto. Dizem que exige uma nave completa.' },
 ];
 
@@ -243,6 +244,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'fim_eden', icon: '✧', title: 'Éden', desc: 'Declare um mundo com 97% ou mais de habitabilidade.', test: (g) => ended(g, 'vitoria') && (g!.state.ended!.habit ?? 0) >= 97 },
   { id: 'fim_ruim', icon: '●', title: 'Lições aprendidas', desc: 'Veja 3 finais diferentes.', test: (_g, p) => Object.keys(p.endings).length >= 3 },
   { id: 'fim_todos', icon: '♛', title: 'Todos os caminhos', desc: 'Veja todos os finais.', test: (_g, p) => Object.keys(p.endings).length >= ENDINGS.length },
+  { id: 'fim_paralelo', icon: '◎', title: 'Do outro lado', desc: 'Atravesse o portal sob Io.', secret: true, test: (_g, p) => !!p.endings.paralelo },
   { id: 'fim_guerra', icon: '✦', title: 'Numa galáxia distante', desc: 'Deixe a Via Láctea na velocidade da luz.', secret: true, test: (_g, p) => !!p.endings.guerra },
   { id: 'missoes_5', icon: '✪', title: 'Insistente', desc: 'Termine 5 missões.', test: (_g, p) => p.runs >= 5 },
 ];

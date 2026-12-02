@@ -253,6 +253,10 @@ export function systemPanel(app: App): HTMLElement {
           ),
           actionBtn('⊚ Processo de Penrose', used ? 'Ergosfera já explorada' : 'Roubar energia da rotação · danifica o casco · ~4 meses', used || s.energy >= g.energyMax, () => app.act(() => g.penrose(), 'success')),
           h('p', { class: 'tiny muted' }, 'Mergulhar na ergosfera e ejetar massa permite extrair energia da rotação do buraco negro.'),
+          g.suitMaxed && (() => {
+            const got = (s.essenceBh ?? []).includes(near.bh.id);
+            return actionBtn('✺ Coletar essência', got ? 'Essência já coletada aqui' : 'Sair de traje perto do horizonte · danifica o casco · ~5 meses', got, () => app.act(() => g.harvestEssence(), 'success'));
+          })(),
         )
         : null,
       h('div', { class: 'card warn-card' },

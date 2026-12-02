@@ -41,7 +41,7 @@ export interface LogEntry {
   kind: 'jump' | 'info' | 'good' | 'bad' | 'msg';
 }
 
-export type EndKind = 'vitoria' | 'agridoce' | 'exposta' | 'prazo' | 'idade' | 'casco' | 'perdido' | 'buraco_negro' | 'floresta' | 'guerra';
+export type EndKind = 'vitoria' | 'agridoce' | 'exposta' | 'prazo' | 'idade' | 'casco' | 'perdido' | 'buraco_negro' | 'floresta' | 'guerra' | 'paralelo';
 export type DeclareMode = 'aberta' | 'feixe';
 
 export interface EndInfo {
@@ -95,6 +95,14 @@ export interface GameState {
   lightspeed?: boolean;
   /** Segredo: o jogador já foi avisado de que o projeto foi liberado. */
   lightspeedHint?: boolean;
+  /** Segredo de Io: essências de buraco negro guardadas. */
+  essence?: number;
+  /** Buracos negros de onde já se coletou essência. */
+  essenceBh?: number[];
+  /** Segredo de Io: Traje Type-Nokio montado na bancada (não conta como upgrade da nave). */
+  nokio?: boolean;
+  /** Segredo de Io: aviso do projeto já mostrado. */
+  nokioHint?: boolean;
 }
 
 export interface ActionResult {
@@ -389,6 +397,7 @@ export class Game {
       if (kind === 'exposta') score = Math.round(score * 0.35);
     }
     if (kind === 'guerra') score += 50000 + Math.round(this.yearsLeft * 100);
+    if (kind === 'paralelo') score += 60000 + Math.round(this.yearsLeft * 100);
     info.score = score;
     s.ended = info;
     this.addLog(`Fim da missão: ${kind}.`, kind === 'vitoria' ? 'good' : 'bad');
@@ -681,6 +690,8 @@ export class Game {
     if (this.usesLeft(key, landingsFor(idx)) <= 0) return { ok: false, msg: 'Os depósitos acessíveis deste planeta se esgotaram.' };
     const suit = this.suitCheck(planet);
     if (!suit.ok) return { ok: false, msg: suit.why };
+    const io = this.ioGate(planet);
+    if (!io.ok) return { ok: false, msg: io.why + '.' };
     const tired = this.landStamina(planet);
     if (this.state.stamina < tired) return { ok: false, msg: `Você está exausto (disposição ${Math.floor(this.state.stamina)}/${tired}). Salte para descansar na criocâmara durante a viagem, ou durma na criocâmara.` };
     if (this.state.energy < LANDING_COST) return { ok: false, msg: `O módulo de pouso precisa de ${LANDING_COST} de energia.` };
@@ -964,6 +975,72 @@ export class Game {
 
   get suitRange(): [number, number] {
     return SUIT_RANGE[this.state.upgrades.traje];
+  }
+
+  // ---------- segredo de Io ----------
+
+  /** Traje EVA no nível máximo atual. */
+  get suitMaxed(): boolean {
+    return this.state.upgrades.traje >= upgradeDef('traje').costs.length;
+  }
+
+  /** É Io, a lua de Júpiter no Sistema Solar? */
+  isIo(p: Planet): boolean {
+    return !!this.currentStar?.home && p.index >= MOON_BASE && p.name === 'Io';
+  }
+
+  readonly nokioCost = { materials: 90, res: { cristal: 3, liga: 2 } as ResBag, essence: 1 };
+
+  /** Coleta a essência de um buraco negro (só aparece com o traje no máximo). */
+  harvestEssence(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    const near = this.nearBlackHole();
+    if (!near) return { ok: false, msg: 'Nenhum buraco negro por perto.' };
+    if (!this.suitMaxed) return { ok: false, msg: 'Só um traje no nível máximo aguenta sair tão perto do horizonte.' };
+    const used = (this.state.essenceBh ??= []);
+    if (used.includes(near.bh.id)) return { ok: false, msg: 'A essência deste buraco negro já foi coletada.' };
+    used.push(near.bh.id);
+    this.state.essence = (this.state.essence ?? 0) + 1;
+    const dmg = Math.round(irand(12, 22) * this.armor * (near.bh.supermassive ? 1.4 : 1));
+    this.state.hull = clamp(this.state.hull - dmg, 0, 100);
+    this.addVisibility(5);
+    this.addLog(`Essência coletada em ${near.bh.name}: um frasco de luz que não deveria existir. Casco −${dmg}%.`, 'msg');
+    this.advance(0.4, 0.4);
+    this.changed();
+    return { ok: true, msg: `+1 ✺ essência de buraco negro (casco −${dmg}%).` };
+  }
+
+  buildNokio(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (!this.suitMaxed) return { ok: false, msg: 'Projeto desconhecido.' };
+    if (this.state.nokio) return { ok: false, msg: 'Já montado.' };
+    const c = this.nokioCost;
+    if ((this.state.essence ?? 0) < c.essence) return { ok: false, msg: 'Falta a essência de buraco negro.' };
+    if (this.state.materials < c.materials || !this.hasRes(c.res)) return { ok: false, msg: `Faltam recursos: ${resText(c.res, c.materials)}.` };
+    this.state.materials -= c.materials;
+    this.payRes(c.res);
+    this.state.essence = (this.state.essence ?? 0) - c.essence;
+    this.state.nokio = true;
+    this.addLog('Traje Type-Nokio montado na bancada. A essência pulsa nas costuras do traje.', 'good');
+    this.advance(0.15);
+    this.changed();
+    return { ok: true, msg: '✺ Traje Type-Nokio pronto.' };
+  }
+
+  /** Io exige o traje no máximo e o Type-Nokio. */
+  ioGate(p: Planet): { ok: boolean; why: string } {
+    if (!this.isIo(p)) return { ok: true, why: '' };
+    if (!this.suitMaxed) return { ok: false, why: 'A radiação de Júpiter frita qualquer traje comum (precisa do Traje EVA no nível máximo)' };
+    if (!this.state.nokio) return { ok: false, why: 'Algo sob a superfície interfere no traje. Talvez a bancada tenha uma ideia…' };
+    return { ok: true, why: '' };
+  }
+
+  /** Atravessar o portal da entidade: final secreto. */
+  enterPortal(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    this.addLog('A Aurora ficou para trás. O portal se fechou.', 'good');
+    this.finish('paralelo');
+    return { ok: true, msg: 'O portal se abre.' };
   }
 
   /** O traje atual aguenta pisar neste planeta? */

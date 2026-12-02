@@ -347,7 +347,7 @@ export class App {
       stat('Data terrestre', fmtDate(s.year)),
       stat('Prazo da Terra', `${fmt(left, 1)} anos`, bar(left, DEADLINE, 'deadline'), left < 15),
       stat('Energia', `${Math.floor(s.energy)} / ${g.energyMax}`, bar(s.energy, g.energyMax, 'energy'), s.energy < 20),
-      stat('Materiais', `${s.materials}`, h('div', { class: 'res-line', title: '◇ cristais · ❅ gelo · ◆ liga alienígena' }, `◇${s.res.cristal} ❅${s.res.gelo} ◆${s.res.liga}`)),
+      stat('Materiais', `${s.materials}`, h('div', { class: 'res-line', title: '◇ cristais · ❅ gelo · ◆ liga alienígena' }, `◇${s.res.cristal} ❅${s.res.gelo} ◆${s.res.liga}${s.essence ? ` ✺${s.essence}` : ''}`)),
       stat('Casco', `${Math.round(s.hull)}%`, bar(s.hull, 100, 'hull'), s.hull < 30),
       stat('Idade', `${fmt(s.age, 1)} anos`, bar(AGE_MAX - s.age, AGE_MAX - 34, 'age'), s.age > AGE_MAX - 8),
       stat('Disposição', `${Math.floor(s.stamina)}`, bar(s.stamina, 100, 'stamina'), s.stamina < 25),
@@ -749,6 +749,15 @@ export class App {
           `${e.robotName ?? 'O robô'} solta uma sequência de bipes irritados que soa, de algum jeito, como "finalmente". A humanidade está salva. O seu objetivo agora é outro.`,
         ],
       },
+      paralelo: {
+        title: 'UNIVERSO PARALELO', icon: '◎',
+        body: [
+          'Você dá um passo para dentro do anel. O frio do traje some, o zumbido de Júpiter some, e por um instante não existe nem chão nem céu: só a luz, dobrando sobre si mesma.',
+          'A entidade que construiu o portal não tem rosto. Ela fala em cores, e você entende sem saber como: a essência no seu traje foi a chave, e você foi o primeiro em quatro bilhões de anos a trazê-la de volta.',
+          'Do outro lado, o Sol é o mesmo, mas a Terra não. Os oceanos estão frios, os céus estão limpos e as cidades brilham sem fumaça. Aqui, a humanidade nunca precisou fugir.',
+          'O portal se fecha atrás de você. Neste universo, há uma outra versão sua que nunca embarcou na Aurora. E ela acaba de receber uma visita muito estranha.',
+        ],
+      },
       perdido: {
         title: 'À DERIVA', icon: '⊶',
         body: [
@@ -758,7 +767,7 @@ export class App {
       },
     };
     const t = texts[e.kind];
-    const good = e.kind === 'vitoria' || e.kind === 'agridoce' || e.kind === 'guerra';
+    const good = e.kind === 'vitoria' || e.kind === 'agridoce' || e.kind === 'guerra' || e.kind === 'paralelo';
     const mixed = e.kind === 'exposta';
     if (good) audio.success();
     else audio.alert();

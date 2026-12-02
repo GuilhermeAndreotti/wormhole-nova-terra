@@ -22,7 +22,7 @@ export type StationId =
   | 'estabilizador' | 'amortecedor' | 'tanque' | 'terminal'
   | 'hatch' | 'blindagem' | 'coletor' | 'telescopio' | 'repair'
   | 'lander' | 'liftoff' | 'ore' | 'oreRich' | 'workbench' | 'ruin'
-  | 'crate' | 'crateRich' | 'logterm' | 'trader';
+  | 'crate' | 'crateRich' | 'logterm' | 'trader' | 'cave' | 'portal';
 
 export type Challenge = 'none' | 'river' | 'mountain' | 'ice' | 'geysers' | 'meteors' | 'storm' | 'spores';
 /** Flora e relevo da superfície. */
@@ -55,6 +55,8 @@ export interface SurfaceInfo {
   station?: StationKind;
   /** Pousando numa lua: o planeta-mãe aparece gigante no céu. */
   parentPlanet?: DistantPlanet;
+  /** Segredo de Io: 'io' tem a fenda; 'cave' é a caverna do portal. */
+  secret?: 'io' | 'cave';
   ruins: boolean; // raro: ruínas alienígenas na área de pouso
   /** Sistema de buraco negro: anos na Terra por minuto na superfície. */
   dilation?: number;
@@ -172,7 +174,7 @@ const CHAR_STATION: Record<AreaId, Record<string, StationId>> = {
     E: 'airlock', P: 'lander', M: 'workbench', '3': 'estabilizador', '4': 'amortecedor', R: 'tanque', T: 'terminal',
   },
   out: { H: 'hatch', B: 'blindagem', X: 'coletor', Y: 'telescopio', Z: 'repair' },
-  surf: { P: 'liftoff', O: 'ore', Q: 'oreRich', U: 'ruin', C: 'crate', X: 'crateRich', L: 'logterm', T: 'trader' },
+  surf: { P: 'liftoff', O: 'ore', Q: 'oreRich', U: 'ruin', C: 'crate', X: 'crateRich', L: 'logterm', T: 'trader', V: 'cave', G: 'portal' },
 };
 
 /** Estações que instalam upgrades → quantos níveis cada uma tem. */
@@ -235,6 +237,8 @@ export interface ShipSync {
   robotName: string;
   /** Pintura laranja e branca (nome secreto). */
   robotSkin: 'padrao' | 'laranja';
+  /** Segredo de Io: traje Type-Nokio (escuro, com costuras de essência). */
+  nokio?: boolean;
   /** Avarias ativas: estação onde consertar e texto do alarme. */
   faults: { station: StationId; text: string }[];
   /** Identifica o sistema atual (para reconstruir os planetas ao longe). */
@@ -301,6 +305,38 @@ function glowTexture(): THREE.CanvasTexture {
   return t;
 }
 
+let portalTex: THREE.CanvasTexture | null = null;
+/** Espiral do portal: braços de luz girando em volta de um centro branco. */
+function portalTexture(): THREE.CanvasTexture {
+  if (portalTex) return portalTex;
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const ctx = cv.getContext('2d')!;
+  const bg = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  bg.addColorStop(0, 'rgba(255,255,255,1)');
+  bg.addColorStop(0.18, 'rgba(170,230,255,0.95)');
+  bg.addColorStop(0.55, 'rgba(120,70,255,0.75)');
+  bg.addColorStop(1, 'rgba(20,0,60,0)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, S, S);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let arm = 0; arm < 5; arm++) {
+    for (let i = 0; i < 140; i++) {
+      const f = i / 140;
+      const a = arm * (Math.PI * 2 / 5) + f * 5.2;
+      const r = 8 + f * (S / 2 - 12);
+      ctx.fillStyle = `rgba(${arm % 2 ? '140,255,240' : '210,170,255'},${0.35 * (1 - f)})`;
+      ctx.beginPath();
+      ctx.arc(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r, 2 + f * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  portalTex = new THREE.CanvasTexture(cv);
+  portalTex.colorSpace = THREE.SRGBColorSpace;
+  return portalTex;
+}
+
 function instanced(geo: THREE.BufferGeometry, m: THREE.Material, pts: [number, number, number][]): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geo, m, Math.max(1, pts.length));
   mesh.count = pts.length;
@@ -329,6 +365,8 @@ class Astronaut {
   private hair: THREE.Mesh;
   private limbs: THREE.Mesh[] = [];
   private suitMat = mat(0xe9edf5, { roughness: 0.55 });
+  private suitTrim = mat(0xf0a640, { roughness: 0.5 });
+  private nokioOn = false;
   private uniMat = mat(0x24345f, { roughness: 0.75 });
   private phase = 0;
   private suitParts: THREE.Object3D[] = [];
@@ -374,7 +412,7 @@ class Astronaut {
     const boots = mat(0x1a1f2e);
     for (const leg of [this.legL, this.legR]) leg.add(box(0.16, 0.1, 0.24, boots, 0, -0.68, 0.04));
     // detalhes do traje (só aparecem com o traje vestido)
-    const trim = mat(0xf0a640, { roughness: 0.5 });
+    const trim = this.suitTrim;
     const padMat = mat(0xb9c2d4, { roughness: 0.6, flatShading: true });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 6, 14), mat(0x8a94aa, { metalness: 0.7, roughness: 0.3 }));
     ring.rotation.x = Math.PI / 2;
@@ -412,6 +450,17 @@ class Astronaut {
     this.root.add(this.body, shadow);
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
     this.setSuit(false);
+  }
+
+  /** Traje Type-Nokio: escuro, com costuras roxas brilhando. */
+  setNokio(on: boolean): void {
+    if (on === this.nokioOn) return;
+    this.nokioOn = on;
+    this.suitMat.color.setHex(on ? 0x2a2440 : 0xe9edf5);
+    this.suitMat.emissive.setHex(on ? 0x1a0a3a : 0x000000);
+    this.suitTrim.color.setHex(on ? 0xb58bff : 0xf0a640);
+    this.suitTrim.emissive.setHex(on ? 0x8a5aff : 0x000000);
+    this.suitTrim.emissiveIntensity = on ? 1.6 : 1;
   }
 
   setSuit(on: boolean): void {
@@ -464,7 +513,7 @@ export class ShipView {
   private camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2000);
   private areas: { in: Area; out: Area; surf?: Area };
   private labelsMap: Record<StationId, StationLabel>;
-  private surface: SurfaceInfo | null = null;
+  surface: SurfaceInfo | null = null;
   private minedOres = new Set<number>();
   private ruinDone = false;
   private faultFx = new Map<StationObj, { light: THREE.PointLight; sparks: THREE.Mesh[]; flare: THREE.Sprite }>();
@@ -1012,6 +1061,73 @@ export class ShipView {
         lit.add(box(0.5, 0.04, 0.02, glow(col, 1.8), 0, 0.42, 0.31), box(0.08, 0.08, 0.02, glow(col, 2.4), 0.3, 0.2, 0.31));
         if (rich) lit.add(box(0.3, 0.12, 0.3, mat(col, { emissive: col, emissiveIntensity: 0.8, flatShading: true }), 0, 0.68, 0));
         R.add(lit);
+        break;
+      }
+      case 'cave': {
+        // fenda no chão: buraco escuro com um brilho roxo lá no fundo
+        R.rotation.y = 0;
+        const rock = mat(0x6a5a2a, { roughness: 1, flatShading: true });
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * Math.PI * 2;
+          const s = 0.22 + (i % 3) * 0.08;
+          const m = new THREE.Mesh(new THREE.DodecahedronGeometry(s, 0), rock);
+          m.position.set(Math.cos(a) * 0.62, s * 0.5, Math.sin(a) * 0.62);
+          m.rotation.set(i, i * 2, 0);
+          R.add(m);
+        }
+        const pit = new THREE.Mesh(new THREE.CircleGeometry(0.55, 9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x050208 }));
+        pit.position.y = 0.012;
+        pit.userData.noShadow = true;
+        R.add(pit);
+        const deep = new THREE.Mesh(new THREE.CircleGeometry(0.28, 9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x8a5aff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+        deep.position.y = 0.02;
+        deep.userData.noShadow = true;
+        R.add(deep);
+        const l = new THREE.PointLight(0x9a6bff, 2.2, 4);
+        l.position.y = 0.3;
+        R.add(l);
+        // estaca e cabo para descer
+        const post = mat(0x8a929e, { metalness: 0.7, roughness: 0.4 });
+        R.add(cyl(0.04, 0.04, 0.8, post, 0.75, 0.4, 0.2, 6), cyl(0.012, 0.012, 0.8, mat(0xffc14d), 0.42, 0.25, 0.1, 4));
+        break;
+      }
+      case 'portal': {
+        // anel gigante deixado pela entidade
+        const stone = mat(0x1a1428, { roughness: 0.5, metalness: 0.6, flatShading: true });
+        const rune = glow(0x8af0ff, 2.4);
+        R.add(cyl(3.0, 3.2, 0.18, mat(0x241c36, { roughness: 0.8, flatShading: true }), 0, 0.09, 0, 10));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.3, 6, 28), stone);
+        ring.position.y = 2.75;
+        R.add(ring);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const rb = box(0.14, 0.34, 0.66, rune, Math.cos(a) * 2.3, 2.75 + Math.sin(a) * 2.3, 0);
+          rb.rotation.z = a;
+          R.add(rb);
+        }
+        const swirl = new THREE.MeshBasicMaterial({ map: portalTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+        for (const sx of [1, -1]) {
+          const disc = new THREE.Mesh(new THREE.CircleGeometry(2.05, 40), swirl);
+          disc.position.set(0, 2.75, sx * 0.02);
+          disc.scale.x = sx;
+          disc.userData.noShadow = true;
+          this.reactorRings.push(disc);
+          R.add(disc);
+        }
+        // obeliscos e fragmentos flutuando
+        for (let i = 0; i < 4; i++) {
+          const a = Math.PI / 4 + (i * Math.PI) / 2;
+          const ob = new THREE.Mesh(new THREE.ConeGeometry(0.28, 2.2, 4), stone);
+          ob.position.set(Math.cos(a) * 3.3, 1.1, Math.sin(a) * 2.2);
+          R.add(ob);
+          const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), mat(0xd9c2ff, { emissive: 0x9a6bff, emissiveIntensity: 2 }));
+          shard.position.set(Math.cos(a) * 3.3, 2.6, Math.sin(a) * 2.2);
+          this.reactorRings.push(shard);
+          R.add(shard);
+        }
+        const l = new THREE.PointLight(0x9a7bff, 14, 16, 1.3);
+        l.position.set(0, 2.8, 1.2);
+        R.add(l);
         break;
       }
       case 'logterm':
@@ -1595,6 +1711,7 @@ export class ShipView {
 
   private genSurface(info: SurfaceInfo): { grid: string[]; heights: number[][] } {
     if (info.station) return this.genStation(info);
+    if (info.secret === 'cave') return this.genCave(info);
     let seed = (info.seed >>> 0) || 1;
     const rnd = () => {
       seed = (seed + 0x6d2b79f5) >>> 0;
@@ -1819,6 +1936,10 @@ export class ShipView {
       };
       if (!placeDeposit('U', open, reach)) placeDeposit('U', () => true, reach);
     }
+    // Io (segredo): uma fenda perto do módulo leva à caverna do portal
+    if (info.secret === 'io') {
+      if (!placeDeposit('V', (c, r) => Math.hypot(c - mid, r - mid) < 10, reach)) placeDeposit('V', () => true, reach);
+    }
     // casulos de esporos: espalhados no campo, nunca colados nos depósitos
     if (info.challenge === 'spores' && this.hazardField) {
       const [fc, fr] = this.hazardField;
@@ -1999,9 +2120,134 @@ export class ShipView {
     g.add(new THREE.HemisphereLight(0x8090c0, 0x101018, kind === 'abandonada' ? 0.3 : 0.75));
   }
 
+  /** Caverna sob Io: um túnel sinuoso do módulo até a câmara do portal. */
+  private genCave(info: SurfaceInfo): { grid: string[]; heights: number[][] } {
+    let seed = (info.seed >>> 0) || 1;
+    const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const N = SURF_SIZE;
+    const mid = Math.floor(N / 2);
+    const g: string[][] = Array.from({ length: N }, () => new Array<string>(N).fill('#'));
+    const hts: number[][] = Array.from({ length: N }, () => new Array<number>(N).fill(0));
+    const carve = (x: number, z: number, rad: number) => {
+      for (let r = Math.floor(z - rad); r <= Math.ceil(z + rad); r++) for (let c = Math.floor(x - rad); c <= Math.ceil(x + rad); c++) {
+        if (r < 2 || c < 2 || r >= N - 2 || c >= N - 2) continue;
+        if (Math.hypot(c - x, r - z) <= rad) g[r][c] = '.';
+      }
+    };
+    const walk = (x: number, z: number, tx: number, tz: number, rad: number) => {
+      let a = Math.atan2(tz - z, tx - x);
+      for (let i = 0; i < 200 && Math.hypot(tx - x, tz - z) > 1.5; i++) {
+        const want = Math.atan2(tz - z, tx - x);
+        a += (want - a) * 0.35 + (rnd() - 0.5) * 1.1;
+        x += Math.cos(a) * 0.8;
+        z += Math.sin(a) * 0.8;
+        carve(x, z, rad + Math.sin(i * 0.7) * 0.4);
+      }
+    };
+    carve(mid - 0.5, mid - 0.5, 3.2);
+    const ang = rnd() * Math.PI * 2;
+    const px = Math.round(mid + Math.cos(ang) * 11);
+    const pz = Math.round(mid + Math.sin(ang) * 11);
+    walk(mid, mid, px, pz, 1.6);
+    carve(px, pz, 4.6);
+    // dois bolsões laterais com cristais
+    const pockets: [number, number][] = [];
+    for (let k = 0; k < 2; k++) {
+      const b = ang + (k ? 1.9 : -1.9) + (rnd() - 0.5) * 0.6;
+      const qx = mid + Math.cos(b) * 9;
+      const qz = mid + Math.sin(b) * 9;
+      walk(mid, mid, qx, qz, 1.3);
+      carve(qx, qz, 2.4);
+      pockets.push([Math.round(qx), Math.round(qz)]);
+    }
+    for (const [c, r] of [[mid - 1, mid - 1], [mid, mid - 1], [mid - 1, mid], [mid, mid]]) g[r][c] = 'P';
+    g[pz][px] = 'G';
+    // a câmara do portal fica limpa; os cristais vão nos bolsões
+    let placed = 0;
+    for (const [qc, qr] of pockets) {
+      for (let k = 0; k < 30 && placed < info.deposits; k++) {
+        const c = qc + Math.round((rnd() - 0.5) * 3);
+        const r = qr + Math.round((rnd() - 0.5) * 3);
+        let ok = g[r]?.[c] === '.';
+        for (let dr = -1; dr <= 1 && ok; dr++) for (let dc = -1; dc <= 1; dc++) if (g[r + dr]?.[c + dc] !== '.') ok = false;
+        if (!ok) continue;
+        g[r][c] = 'Q';
+        placed++;
+        break;
+      }
+    }
+    return { grid: g.map((row) => row.join('')), heights: hts };
+  }
+
+  /** Piso de basalto, paredes de rocha, rachaduras de lava e pouca luz. */
+  private buildCaveGround(a: Area, floor: [number, number, number][]): void {
+    const info = this.surface!;
+    const g = a.group;
+    this.surfSun = null;
+    this.liquidMat = null;
+    this.geysers = [];
+    let seed = (info.seed * 31 + 7) >>> 0;
+    const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
+    const gt = groundTexture();
+    g.add(instanced(new THREE.BoxGeometry(1, 0.1, 1), mat(0x4a3a2a, { map: gt, roughness: 0.95, flatShading: true }), floor.map(([x, , z]) => [x, -0.05, z])));
+    // paredes: blocos de rocha irregulares em todo tile sólido perto do túnel
+    const rocks: THREE.Matrix4[] = [];
+    const cracks: [number, number, number][] = [];
+    const glows: [number, number, number][] = [];
+    const o = new THREE.Object3D();
+    for (let r = 0; r < a.H; r++) {
+      for (let c = 0; c < a.W; c++) {
+        const ch = a.grid[r][c];
+        const [x, z] = this.tileCenter(a, c, r);
+        if (ch === '#') {
+          let d = 9;
+          for (let dr = -3; dr <= 3; dr++) for (let dc = -3; dc <= 3; dc++) if ((a.grid[r + dr]?.[c + dc] ?? '#') !== '#') d = Math.min(d, Math.max(Math.abs(dr), Math.abs(dc)));
+          if (d > 3) continue;
+          const hgt = 1.5 + rnd() * 0.9 + (d - 1) * 0.25;
+          o.position.set(x + (rnd() - 0.5) * 0.3, hgt / 2 - 0.1, z + (rnd() - 0.5) * 0.3);
+          o.rotation.set((rnd() - 0.5) * 0.3, rnd() * Math.PI, (rnd() - 0.5) * 0.3);
+          o.scale.set(1.15 + rnd() * 0.3, hgt, 1.15 + rnd() * 0.3);
+          o.updateMatrix();
+          rocks.push(o.matrix.clone());
+          if (d === 1 && rnd() < 0.08) glows.push([x, 0.3 + rnd() * 1.2, z]);
+        } else if (ch === '.' && rnd() < 0.09) cracks.push([x + (rnd() - 0.5) * 0.4, 0.006, z + (rnd() - 0.5) * 0.4]);
+      }
+    }
+    const rockMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.62, 0), mat(0x3a2e24, { roughness: 1, flatShading: true }), rocks.length);
+    rocks.forEach((m, i) => rockMesh.setMatrixAt(i, m));
+    g.add(rockMesh);
+    if (cracks.length) {
+      const cm = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.7, 0.08).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7a20 }), cracks.length);
+      cracks.forEach(([x, y, z], i) => {
+        o.position.set(x, y, z);
+        o.rotation.set(0, rnd() * Math.PI, 0);
+        o.scale.set(0.6 + rnd(), 1, 1);
+        o.updateMatrix();
+        cm.setMatrixAt(i, o.matrix);
+      });
+      cm.userData.noShadow = true;
+      g.add(cm);
+    }
+    if (glows.length) g.add(instanced(new THREE.OctahedronGeometry(0.16, 0), mat(0xf2e24a, { emissive: 0xc8a020, emissiveIntensity: 1.4, flatShading: true }), glows));
+    // poucas luzes: laranja ao longo do túnel (a câmara do portal tem a dela)
+    let nl = 0;
+    for (let i = 0; i < floor.length && nl < 3; i += Math.max(1, Math.floor(floor.length / 3))) {
+      const [x, , z] = floor[i];
+      const l = new THREE.PointLight(0xff8a3a, 2.2, 7, 1.6);
+      l.position.set(x, 0.6, z);
+      g.add(l);
+      nl++;
+    }
+    g.add(new THREE.HemisphereLight(0x6a5a8a, 0x100808, 0.35));
+  }
+
   private buildGround(a: Area, floor: [number, number, number][]): void {
     const info = this.surface!;
     const g = a.group;
+    if (info.secret === 'cave') {
+      this.buildCaveGround(a, floor);
+      return;
+    }
     if (info.station) {
       this.buildStationGround(a, floor);
       return;
@@ -2523,6 +2769,7 @@ export class ShipView {
         this.robotHeadMat.color.setHex(orange ? 0xf0781e : 0xe0b040);
       }
     }
+    this.player.setNokio(!!s.nokio);
     if (this.scope) this.scope.scale.set(1, 0.6 + (s.levels.telescopio ?? 0) * 0.35, 1);
     if (this.damage) this.damage.visible = s.hullDamaged;
     const color = new THREE.Color(s.starColor ?? '#9aa8c8');

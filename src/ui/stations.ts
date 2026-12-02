@@ -40,6 +40,8 @@ export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; w
   crateRich: { name: 'Cofre lacrado', icon: '◆', where: 'Estação' },
   logterm: { name: 'Terminal de registros', icon: '≡', where: 'Estação' },
   trader: { name: 'Mercador alienígena', icon: '⇄', where: 'Estação' },
+  cave: { name: 'Fenda na rocha', icon: '◠', where: 'Superfície' },
+  portal: { name: 'Portal da Entidade', icon: '◎', where: 'Caverna' },
 };
 
 const UPGRADE_STATION = Object.fromEntries(
@@ -86,6 +88,7 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
   }
   if (id === 'workbench') {
     const u = upgradeState(app, 'robo');
+    if (g.suitMaxed && !s.nokio) return { ...base, sub: '✺ Um esquema desconhecido apareceu na bancada', ok: true };
     if (u.lvl === 0) return { ...base, sub: `Construir robô minerador · ${u.costText}${u.affordable ? '' : ` (faltam ${u.missing})`}`, ok: u.affordable };
     const slots = g.robotSlots();
     return { ...base, sub: `${g.robotName} · nv. ${u.lvl}${slots && g.robotTargets().length ? ` · pode minerar ${Math.min(slots, g.robotTargets().length)} planeta(s) aqui` : ''}${u.maxed ? '' : ` · melhorar: ${u.costText}`}`, ok: true };
@@ -117,6 +120,8 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
       return { ...base, name: farol ? 'Núcleo do farol' : base.name, sub: done ? 'Já decifrado' : farol ? 'Decifrar o núcleo · pista precisa' : 'Ler os registros · pista sobre a Nova Terra', ok: !done };
     }
     case 'trader': return { ...base, sub: 'Trocar materiais por energia, reparos e recursos', ok: true };
+    case 'cave': return { ...base, sub: 'Descer pelo cabo · algo brilha lá embaixo', ok: true };
+    case 'portal': return { ...base, sub: 'Atravessar o portal', ok: true };
     case 'liftoff': return { ...base, sub: 'Decolar de volta para a Aurora', ok: true };
     case 'ore':
     case 'oreRich':
@@ -148,6 +153,7 @@ export function shipSyncData(app: App): ShipSync {
     blackHole: g.currentStar?.cls === 'X',
     robotName: g.robotName,
     robotSkin: g.robotIsOrange ? 'laranja' : 'padrao',
+    nokio: !!s.nokio,
     faults: s.faults.map((f) => ({ station: FAULTS[f].station as StationId, text: `${FAULTS[f].name} · ${FAULTS[f].where}` })),
     systemKey: g.currentStar ? String(g.currentStar.id) : '',
     planets: (g.currentSystem?.planets ?? []).map((p) => {
@@ -273,6 +279,47 @@ export function useStation(app: App, id: StationId, n = 0): void {
     }
     case 'trader':
       return traderModal(app);
+    case 'cave':
+      app.showModal({
+        title: 'Fenda na rocha',
+        icon: '◠',
+        body: h('div', null,
+          h('p', null, 'Uma rachadura funda no enxofre. O ar sobe quente lá de baixo, e o visor do Type-Nokio pisca: a mesma assinatura da essência de buraco negro, vinda de muito abaixo.'),
+          h('p', { class: 'tiny muted' }, 'O módulo de pouso desce pelo poço com você. Dá para decolar de lá mesmo.'),
+        ),
+        buttons: [
+          { label: 'Ficar aqui' },
+          {
+            label: 'Descer', primary: true,
+            onClick: () => {
+              audio.scan();
+              void ship.doWork(2, 'Descendo pelo poço…').then(() => {
+                const cur = ship.surface!;
+                void ship.land({ ...cur, name: 'Caverna sob Io', secret: 'cave', challenge: 'none', challengeName: '', aliens: 0, ruins: false, deposits: 2, dark: 0.7, thermal: 0, sky: null, parentPlanet: undefined }).then(() => {
+                  app.toast('Lá no fundo do túnel, uma luz violeta pulsa.', 'info');
+                });
+              });
+            },
+          },
+        ],
+      });
+      return;
+    case 'portal':
+      app.showModal({
+        title: 'Portal da Entidade',
+        icon: '◎',
+        tone: 'alien',
+        body: h('div', null,
+          h('p', null, 'Um anel de pedra negra da altura de três pessoas, coberto de runas que acendem quando você se aproxima. No centro, a luz gira devagar, como água num ralo.'),
+          h('p', null, 'Não foi feito por humanos, nem por ninguém que você conheça. Uma presença enorme e paciente parece esperar do outro lado. A essência nas costuras do seu traje vibra na mesma frequência.'),
+          h('p', { class: 'small muted' }, 'Se atravessar, não há volta: a missão termina aqui.'),
+        ),
+        buttons: [
+          { label: 'Ainda não' },
+          { label: 'Atravessar o portal', primary: true, onClick: () => { audio.jump(1.6); app.act(() => g.enterPortal(), 'success'); } },
+        ],
+      });
+      return;
     case 'ruin': {
       if (ship.ruinExplored) return app.toast('Você já estudou estas ruínas.', 'info');
       const idx = app.landedPlanet;
@@ -342,6 +389,24 @@ function nameRobotModal(app: App, then?: () => void): void {
 /** O segredo: robô de nome secreto + todos os módulos no máximo. */
 function checkSecret(app: App): void {
   const g = app.game;
+  if (g.suitMaxed && !g.state.nokioHint) {
+    g.state.nokioHint = true;
+    g.addLog('Com o traje no máximo, a bancada exibiu um esquema que não estava no manual: Traje Type-Nokio.', 'msg');
+    g.changed();
+    audio.success();
+    app.showModal({
+      title: 'Um esquema na bancada',
+      icon: '✺',
+      tone: 'alien',
+      body: h('div', null,
+        h('p', null, 'Quando o traje chega ao nível máximo, o visor pisca e a bancada de construção acende sozinha. Na tela, um esquema que ninguém da Aurora desenhou: ', h('b', null, 'Traje Type-Nokio'), '.'),
+        h('p', null, 'A peça central é um frasco de ', h('b', null, 'essência de buraco negro'), '. Dizem que só um traje como o seu aguenta sair tão perto de um horizonte de eventos para coletá-la.'),
+        h('p', { class: 'small muted' }, 'Anotado na margem, em letra miúda: "Io. Debaixo do enxofre."'),
+      ),
+      buttons: [{ label: 'Curioso…', primary: true }],
+    });
+    return;
+  }
   if (!g.lightspeedUnlocked || g.state.lightspeedHint) return;
   g.state.lightspeedHint = true;
   g.addLog(`${g.robotName} se conectou ao console de navegação sozinho e deixou lá um projeto que ninguém pediu.`, 'msg');
@@ -356,6 +421,39 @@ function checkSecret(app: App): void {
       h('p', null, 'Quando você chega lá, há um projeto novo na tela: ', h('b', null, 'Jump to Lightspeed'), '.'),
     ),
     buttons: [{ label: 'Interessante…', primary: true }],
+  });
+}
+
+/** Projeto secreto da bancada: o traje que abre o caminho até o portal de Io. */
+function nokioModal(app: App): void {
+  const g = app.game;
+  const s = g.state;
+  const c = g.nokioCost;
+  const ess = s.essence ?? 0;
+  const can = ess >= c.essence && s.materials >= c.materials && g.hasRes(c.res);
+  app.showModal({
+    title: 'Traje Type-Nokio',
+    icon: '✺',
+    tone: 'alien',
+    body: h('div', null,
+      h('p', null, 'Um traje desenhado em torno de um frasco de essência de buraco negro. O esquema não diz para que serve, só que ele "abre a porta".'),
+      h('div', { class: 'kv' },
+        h('span', null, 'Essência de buraco negro'), h('b', { style: `color:${ess >= c.essence ? 'var(--good)' : 'var(--bad)'}` }, `${ess}/${c.essence} ✺`),
+        h('span', null, 'Materiais e recursos'), h('b', { style: `color:${s.materials >= c.materials && g.hasRes(c.res) ? 'var(--good)' : 'var(--bad)'}` }, resText(c.res, c.materials)),
+      ),
+      ess < c.essence && h('p', { class: 'tiny muted' }, 'Vá até um buraco negro no mapa galáctico. Com o traje no máximo, a aba Sistema oferece a coleta da essência.'),
+      h('p', { class: 'tiny muted' }, 'Não é um módulo da nave: não conta para a nave completa.'),
+    ),
+    buttons: [
+      { label: 'Voltar' },
+      {
+        label: 'Montar o Type-Nokio', primary: true, disabled: !can,
+        onClick: () => {
+          audio.scan();
+          void app.shipView!.doWork(4, 'Costurando a essência no traje…').then(() => app.act(() => g.buildNokio(), 'success'));
+        },
+      },
+    ],
   });
 }
 
@@ -431,7 +529,7 @@ function lockerModal(app: App): void {
           disabled: !u.affordable,
           onClick: () => {
             audio.scan();
-            void ship.doWork(3, 'Reforçando o isolamento do traje…').then(() => app.act(() => g.buyUpgrade('traje'), 'success'));
+            void ship.doWork(3, 'Reforçando o isolamento do traje…').then(() => { app.act(() => g.buyUpgrade('traje'), 'success'); checkSecret(app); });
           },
         },
       { label: 'Voltar' },
@@ -545,6 +643,11 @@ function upgradeModal(app: App, id: UpgradeId): void {
           },
         }))
         : []),
+      id === 'robo' && g.suitMaxed
+        ? s.nokio
+          ? { label: '✺ Traje Type-Nokio', sub: 'Montado · a essência pulsa nas costuras', disabled: true }
+          : { label: '✺ Projeto: Traje Type-Nokio', sub: 'Esquema desconhecido · precisa de essência de buraco negro', onClick: () => setTimeout(() => nokioModal(app), 60) }
+        : null,
       id === 'robo' && u.lvl > 0
         ? { label: `Renomear ${g.robotName}`, sub: 'Dar outro nome ao robô', onClick: () => setTimeout(() => nameRobotModal(app, () => upgradeModal(app, 'robo')), 60) }
         : null,
@@ -644,6 +747,8 @@ function landable(app: App): { p: Planet; ok: boolean; why: string }[] {
     if (left <= 0) return { p, ok: false, why: 'Depósitos acessíveis esgotados' };
     const suit = g.suitCheck(p);
     if (!suit.ok) return { p, ok: false, why: `℃ ${suit.why}` };
+    const io = g.ioGate(p);
+    if (!io.ok) return { p, ok: false, why: `☢︎ ${io.why}` };
     const tired = g.landStamina(p);
     if (g.state.stamina < tired) return { p, ok: false, why: `Exausto: precisa de ${tired} de disposição (tem ${Math.floor(g.state.stamina)}). Salte para descansar.` };
     if (g.state.energy < LANDING_COST) return { p, ok: false, why: `Energia insuficiente (${LANDING_COST})` };
@@ -675,8 +780,9 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
     ruins: app.game.hasRuins(p),
     dilation: p.dilation,
     tempC: p.tempC,
-    thermal: app.game.suitStress(p),
+    thermal: app.game.isIo(p) ? 0 : app.game.suitStress(p),
     dark: app.game.planetDark(p),
+    secret: app.game.isIo(p) && app.game.state.nokio ? 'io' : undefined,
   };
 }
 
@@ -879,6 +985,10 @@ function descend(app: App, p: Planet): void {
         moon && h('div', { class: 'card' },
           h('b', null, `${MOON_INFO[moon.trait].icon} ${MOON_INFO[moon.trait].label} · ${fmt(moon.gravity, 2)} g`),
           h('p', { class: 'small' }, MOON_INFO[moon.trait].desc),
+        ),
+        info.secret === 'io' && h('div', { class: 'card good-card' },
+          h('b', null, '✺ O Type-Nokio está vibrando'),
+          h('p', { class: 'small' }, 'O traje capta a assinatura da essência vindo de baixo da superfície. Há uma fenda na rocha perto do módulo.'),
         ),
         h('p', null, CHALLENGE_HINT[info.challenge]),
         info.aliens > 0 && h('div', { class: 'card danger-card' },
