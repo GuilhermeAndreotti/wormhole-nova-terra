@@ -445,3 +445,15 @@ p { line-height: 1.5; margin: 0 0 10px; }
 .modal .arc-grid { grid-template-columns: 1fr; }
 .end-ach { margin-top: 18px; }
 .end-ach h3 { font-size: 14px; margin: 0 0 8px; color: var(--gold); }
+
+/* ---------- terminal de cheats ---------- */
+.cheat-term { font-family: var(--mono); font-size: 13px; background: #02040a; border: 1px solid var(--line-2); border-radius: 8px; padding: 12px; }
+.cheat-out { height: 150px; overflow-y: auto; line-height: 1.6; }
+.cheat-out .ok { color: var(--good); }
+.cheat-out .err { color: var(--bad); }
+.cheat-line { display: flex; gap: 8px; align-items: center; color: var(--cyan); }
+.cheat-input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font-family: var(--mono); font-size: 13px; }
+@media (pointer: coarse) { .cheat-input { font-size: 16px; } }
+
+/* a linha de recursos alarga o campo Materiais em vez de invadir o vizinho */
+.hud .stat:has(.res-line) { flex-shrink: 0; min-width: max-content; }

@@ -1,4 +1,5 @@
 import type { App } from './app';
+import type { Layout } from '../render/terrain';
 import type { StationId, StationLabel, ShipSync, SurfaceInfo, Challenge, Liquid, Biome, AlienSpecies } from '../render/shipView';
 import { h, fmt } from './dom';
 import { audio } from './audio';
@@ -42,11 +43,14 @@ export const STATIONS: Record<StationId, StationLabel & { upgrade?: UpgradeId; w
   trader: { name: 'Mercador alienígena', icon: '⇄', where: 'Estação' },
   cave: { name: 'Fenda na rocha', icon: '◠', where: 'Superfície' },
   portal: { name: 'Portal da Entidade', icon: '◎', where: 'Caverna' },
+  caveExit: { name: 'Corda de subida', icon: '↑', where: 'Caverna' },
+  vine: { name: 'Cipó', icon: '↕', where: 'Floresta gigante' },
 };
 
 const UPGRADE_STATION = Object.fromEntries(
   Object.entries(STATIONS).filter(([, s]) => s.upgrade).map(([id, s]) => [s.upgrade, id]),
 ) as Record<UpgradeId, StationId>;
+UPGRADE_STATION.mergulho = 'locker'; // divide o armário com o traje
 
 export function stationOfUpgrade(id: UpgradeId): StationId {
   return UPGRADE_STATION[id];
@@ -120,7 +124,9 @@ export function describeStation(app: App, id: StationId, n = 0): { name: string;
       return { ...base, name: farol ? 'Núcleo do farol' : base.name, sub: done ? 'Já decifrado' : farol ? 'Decifrar o núcleo · pista precisa' : 'Ler os registros · pista sobre a Nova Terra', ok: !done };
     }
     case 'trader': return { ...base, sub: 'Trocar materiais por energia, reparos e recursos', ok: true };
-    case 'cave': return { ...base, sub: 'Descer pelo cabo · algo brilha lá embaixo', ok: true };
+    case 'caveExit': return { ...base, sub: 'Subir pela corda · o cabo recarrega o traje', ok: true };
+    case 'vine': return { ...base, sub: app.shipView?.vineUp ? 'Escalar até a copa' : 'Descer até o chão', ok: true };
+    case 'cave': if (app.shipView?.surface?.layout) return { ...base, name: 'Boca da caverna', sub: 'Descer pela corda · depósitos ricos lá embaixo', ok: true }; return { ...base, sub: 'Descer pelo cabo · algo brilha lá embaixo', ok: true };
     case 'portal': return { ...base, sub: 'Atravessar o portal', ok: true };
     case 'liftoff': return { ...base, sub: 'Decolar de volta para a Aurora', ok: true };
     case 'ore':
@@ -158,7 +164,7 @@ export function shipSyncData(app: App): ShipSync {
     systemKey: g.currentStar ? String(g.currentStar.id) : '',
     planets: (g.currentSystem?.planets ?? []).map((p) => {
       const k = planetLook(p);
-      return { c1: k.c1, c2: k.c2, size: p.size, gas: p.gas, rings: p.rings };
+      return { kind: p.kind, seed: p.seed, c1: k.c1, c2: k.c2, size: p.size, gas: p.gas, rings: p.rings };
     }),
     anomalyColor: g.currentSystem?.anomaly ? ANOMALY_INFO[g.currentSystem.anomaly.kind].color : null,
   };
@@ -220,17 +226,18 @@ export function useStation(app: App, id: StationId, n = 0): void {
       return landerModal(app);
     case 'liftoff': {
       const left = ship.oresLeft;
+      const cave = ship.caveUnexplored;
       const go = () => {
         audio.scan();
         app.landedPlanet = null;
         app.toast('Decolando… o módulo atraca na eclusa da Aurora.', 'info');
         void ship.travel('in');
       };
-      if (left > 0) {
+      if (left > 0 || cave) {
         app.showModal({
           title: 'Decolar agora?',
           icon: '▲',
-          body: `Ainda há ${left} depósito(s) de minério nesta área. Ao decolar, este pouso conta como usado.`,
+          body: `${left > 0 ? `Ainda há ${left} depósito(s) de minério nesta área.` : ''}${cave ? ' Você ainda não entrou na caverna.' : ''} Ao decolar, este pouso conta como usado.`,
           buttons: [{ label: 'Ficar' }, { label: 'Decolar', primary: true, onClick: go }],
         });
       } else go();
@@ -244,7 +251,7 @@ export function useStation(app: App, id: StationId, n = 0): void {
       void ship.doWork(2.4, 'Extraindo minério…').then(() => {
         app.act(() => g.mineDeposit(idx, id === 'oreRich'), 'success');
         ship.markOre(n);
-        if (ship.oresLeft === 0) app.toast('Área esgotada. Volte ao módulo de pouso para decolar.', 'info');
+        if (ship.oresLeft === 0) app.toast(ship.caveUnexplored ? 'Nada mais na superfície. Os depósitos ricos estão dentro da caverna.' : ship.surface?.layout === 'gruta' ? 'Andar esgotado. Suba pela corda ou procure outra descida.' : 'Área esgotada. Volte ao módulo de pouso para decolar.', 'info');
       });
       return;
     }
@@ -279,7 +286,19 @@ export function useStation(app: App, id: StationId, n = 0): void {
     }
     case 'trader':
       return traderModal(app);
+    case 'caveExit':
+      audio.scan();
+      void ship.exitCave();
+      return;
+    case 'vine':
+      void ship.climb();
+      return;
     case 'cave':
+      if (ship.surface?.layout) {
+        audio.scan();
+        void ship.enterCave(caveBelow(ship.surface));
+        return;
+      }
       app.showModal({
         title: 'Fenda na rocha',
         icon: '◠',
@@ -358,9 +377,9 @@ export function useStation(app: App, id: StationId, n = 0): void {
 }
 
 /** Dar nome ao robô (aparece flutuando sobre ele na nave). */
-function nameRobotModal(app: App, then?: () => void): void {
+export function nameRobotModal(app: App, then?: () => void): void {
   const g = app.game;
-  const input = h('input', { class: 'name-input', maxlength: '18', placeholder: 'Ex.: Faísca, Bip, Tico…', value: g.state.robotName ?? '' }) as HTMLInputElement;
+  const input = h('input', { class: 'name-input', 'data-focus': '1', maxlength: '18', placeholder: 'Ex.: Faísca, Bip, Tico…', value: g.state.robotName ?? '' }) as HTMLInputElement;
   const save = () => {
     const r = g.renameRobot(input.value);
     if (!r.ok) {
@@ -374,7 +393,10 @@ function nameRobotModal(app: App, then?: () => void): void {
     if (then) setTimeout(then, 60);
   };
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') (input.closest('.modal')?.querySelector('button.primary') as HTMLButtonElement | null)?.click();
+    if (e.key === 'Enter') {
+      e.preventDefault(); // senão o mesmo Enter aciona o botão da janela seguinte
+      (input.closest('.modal')?.querySelector('button.primary') as HTMLButtonElement | null)?.click();
+    }
     e.stopPropagation();
   });
   app.showModal({
@@ -387,7 +409,7 @@ function nameRobotModal(app: App, then?: () => void): void {
 }
 
 /** O segredo: robô de nome secreto + todos os módulos no máximo. */
-function checkSecret(app: App): void {
+export function checkSecret(app: App): void {
   const g = app.game;
   if (g.suitMaxed && !g.state.nokioHint) {
     g.state.nokioHint = true;
@@ -532,6 +554,10 @@ function lockerModal(app: App): void {
             void ship.doWork(3, 'Reforçando o isolamento do traje…').then(() => { app.act(() => g.buyUpgrade('traje'), 'success'); checkSecret(app); });
           },
         },
+      (() => {
+        const d = upgradeState(app, 'mergulho');
+        return { label: d.lvl ? `Módulo de mergulho · nível ${d.lvl}` : 'Módulo de mergulho', sub: d.maxed ? d.def.levels[d.lvl] : `${d.def.levels[d.lvl + 1]} · ${d.costText}`, onClick: () => { setTimeout(() => upgradeModal(app, 'mergulho'), 60); } };
+      })(),
       { label: 'Voltar' },
     ],
   });
@@ -763,6 +789,7 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
   const thin = p.atm === 'nenhuma' || p.atm === 'tenue' || p.pressure < 0.05;
   const SKY: Partial<Record<Planet['atm'], string>> = { n2o2: '#7fb0e8', co2: '#d9a070', toxica: '#c9c45a', metano: '#d99a50' };
   const used = app.game.currentVisit?.used[`m${p.index}`] ?? 0;
+  const t = pickTerrain(app, p, used);
   return {
     name: p.name,
     seed: p.seed + used * 977,
@@ -771,18 +798,77 @@ function surfaceInfo(app: App, p: Planet): SurfaceInfo {
     sky: thin ? null : SKY[p.atm] ?? '#8a90a8',
     gravity: p.gravity,
     hot: p.kind === 'lava',
-    deposits: moon ? Math.max(2, DEPOSITS - 1) : DEPOSITS,
-    ...(moon ? moonChallenge(moon, used) : pickChallenge(p, used)),
-    aliens: moon ? moonAliens(moon, used) : pickAliens(p, used),
+    deposits: t.layout === 'caverna' ? 1 : moon ? Math.max(2, DEPOSITS - 1) : DEPOSITS,
+    ...t,
+    dive: app.game.state.upgrades.mergulho,
+    aliens: CREATURE_LAYOUTS.has(t.layout) ? (moon ? moonAliens(moon, used) : pickAliens(p, used)) : 0,
     species: moon ? (moon.trait === 'nevoa' ? 'medusa' : 'serpente') : alienSpecies(p),
     biome: moon ? MOON_BIOME[moon.trait] : pickBiome(p),
-    parentPlanet: parent ? (() => { const pk = planetLook(parent); return { c1: pk.c1, c2: pk.c2, size: parent.size, gas: parent.gas, rings: parent.rings }; })() : undefined,
+    parentPlanet: parent ? (() => { const pk = planetLook(parent); return { kind: parent.kind, seed: parent.seed, c1: pk.c1, c2: pk.c2, size: parent.size, gas: parent.gas, rings: parent.rings }; })() : undefined,
     ruins: app.game.hasRuins(p),
     dilation: p.dilation,
     tempC: p.tempC,
     thermal: app.game.isIo(p) ? 0 : app.game.suitStress(p),
     dark: app.game.planetDark(p),
     secret: app.game.isIo(p) && app.game.state.nokio ? 'io' : undefined,
+  };
+}
+
+/** Formatos onde as criaturas sabem andar (só o chão, sem água nem copas). */
+const CREATURE_LAYOUTS = new Set<Layout>(['aberto', 'canion', 'cratera']);
+
+export const LAYOUT_INFO: Record<Exclude<Layout, 'aberto' | 'gruta'>, { label: string; hint: string }> = {
+  caverna: { label: 'Sistema de cavernas', hint: 'Quase não há minério na superfície. Ache a boca da caverna e desça pela corda: os depósitos ricos (roxos) estão lá embaixo, às vezes em mais de um andar. O traje só recarrega junto da corda.' },
+  oceano: { label: 'Oceano', hint: 'O módulo desceu numa ilha cercada de mar. Os depósitos ricos (roxos) estão no fundo: é preciso o Módulo de Mergulho (nível 1 para os recifes, nível 2 para o abismo). Submerso, o oxigênio acaba; as colunas de bolhas recarregam.' },
+  copas: { label: 'Floresta gigante', hint: 'Os depósitos ricos (roxos) estão nas copas. Use os cipós presos aos troncos para escalar e atravesse pelos galhos de uma árvore à outra. Andando, você para na borda; correndo (Shift), você cai.' },
+  canion: { label: 'Cânions', hint: 'Um labirinto de desfiladeiros. Os paredões não podem ser escalados: siga os corredores até as clareiras, onde ficam os depósitos ricos (roxos).' },
+  cratera: { label: 'Cratera profunda', hint: 'Os depósitos ricos (roxos) estão no fundo de uma cratera em degraus. Cada terraço tem uma única rampa, sempre de um lado diferente.' },
+  ilhas: { label: 'Arquipélago', hint: 'Ilhas de rocha ligadas por trilhas estreitas. Siga as pedras com cuidado: sair delas custa caro para o traje.' },
+};
+
+type Terrain = { layout: Layout; challenge: Challenge; challengeName: string; liquid?: Liquid };
+
+/** O formato é uma característica fixa do planeta; o mapa em si muda a cada pouso. */
+function pickTerrain(app: App, p: Planet, used: number): Terrain {
+  const moon = p.index >= MOON_BASE ? (p as Moon) : null;
+  const roll = (Math.imul(p.seed ^ 0x2545f491, 3266489917) >>> 0) / 4294967296;
+  const odds: [Layout, number, Liquid?][] = app.game.isIo(p) ? [] : moon ? MOON_LAYOUTS[moon.trait] : PLANET_LAYOUTS[p.kind] ?? [];
+  let acc = 0;
+  for (const [layout, chance, liquid] of odds) {
+    acc += chance;
+    if (roll < acc) return { layout, challenge: 'none', challengeName: LAYOUT_INFO[layout as keyof typeof LAYOUT_INFO].label, liquid };
+  }
+  return { layout: 'aberto', ...(moon ? moonChallenge(moon, used) : pickChallenge(p, used)) };
+}
+
+const PLANET_LAYOUTS: Partial<Record<Planet['kind'], [Layout, number, Liquid?][]>> = {
+  oceanico: [['oceano', 0.7], ['ilhas', 0.15, 'water']],
+  terrestre: [['copas', 0.35], ['oceano', 0.12], ['caverna', 0.13], ['canion', 0.1]],
+  toxico: [['copas', 0.25], ['ilhas', 0.18, 'acid'], ['caverna', 0.17]],
+  lava: [['ilhas', 0.3, 'lava'], ['caverna', 0.2], ['cratera', 0.15]],
+  gelado: [['caverna', 0.3], ['cratera', 0.15], ['canion', 0.15]],
+  deserto: [['canion', 0.3], ['caverna', 0.2], ['cratera', 0.15]],
+  arido: [['cratera', 0.25], ['canion', 0.2], ['caverna', 0.15], ['ilhas', 0.1]],
+  estufa: [['canion', 0.3], ['caverna', 0.2]],
+};
+
+const MOON_LAYOUTS: Record<Moon['trait'], [Layout, number, Liquid?][]> = {
+  oceano: [['oceano', 0.5]],
+  criovulcanica: [['caverna', 0.35]],
+  vulcanica: [['ilhas', 0.3, 'lava'], ['caverna', 0.2]],
+  poeira: [['cratera', 0.4], ['caverna', 0.15]],
+  travada: [['canion', 0.4]],
+  cristalina: [['caverna', 0.5]],
+  nevoa: [['ilhas', 0.35, 'water']],
+};
+
+/** Próximo andar da caverna: mais escuro, só depósitos ricos, às vezes com outro andar abaixo. */
+function caveBelow(cur: SurfaceInfo): SurfaceInfo {
+  const depth = (cur.depth ?? 0) + 1;
+  return {
+    ...cur, layout: 'gruta', depth, name: `${cur.name.replace(/ · andar.*$/, '')} · andar −${depth}`, seed: cur.seed + 7919,
+    challengeName: 'Caverna', deposits: depth === 1 ? 2 : 1, deeper: depth === 1 && cur.seed % 5 < 3,
+    ruins: false, parentPlanet: undefined, sky: null, dark: 0.75, thermal: 0, aliens: 0,
   };
 }
 
@@ -990,7 +1076,11 @@ function descend(app: App, p: Planet): void {
           h('b', null, '✺ O Type-Nokio está vibrando'),
           h('p', { class: 'small' }, 'O traje capta a assinatura da essência vindo de baixo da superfície. Há uma fenda na rocha perto do módulo.'),
         ),
-        h('p', null, CHALLENGE_HINT[info.challenge]),
+        h('p', null, info.layout && info.layout !== 'aberto' && info.layout !== 'gruta' ? LAYOUT_INFO[info.layout].hint : CHALLENGE_HINT[info.challenge]),
+        info.layout === 'oceano' && !info.dive && h('div', { class: 'card warn-card' },
+          h('b', null, '≈ Sem módulo de mergulho'),
+          h('p', { class: 'small' }, 'Por enquanto só dá para extrair o que há na ilha. Instale o módulo no armário da eclusa.'),
+        ),
         info.aliens > 0 && h('div', { class: 'card danger-card' },
           h('b', null, '◬ Movimento detectado'),
           h('p', { class: 'small' }, 'Os sensores do módulo captaram algo grande se movendo perto dos depósitos. Fique fora do cone de visão, use as rochas como cobertura e, se for visto, corre (Shift). Eles não se aproximam do módulo.'),
@@ -1073,7 +1163,7 @@ function traderModal(app: App): void {
       { label: '+2 ◇ cristais', sub: '12 materiais', disabled: s.materials < 12, onClick: trade('cristal') },
       { label: '+1 ◆ liga alienígena', sub: '2 ◇ cristais + 2 ❅ gelo', disabled: s.res.cristal < 2 || s.res.gelo < 2, onClick: trade('liga') },
       { label: 'Mapa estelar', sub: g.currentVisit?.used.tm ? 'Esgotado' : '20 materiais · uma região onde a Nova Terra pode estar', disabled: !!g.currentVisit?.used.tm || s.materials < 20, onClick: trade('mapa') },
-      { label: st ? `Sair do ${st.name}` : 'Voltar' },
+      { label: st ? `Sair · ${st.name}` : 'Voltar' },
     ],
   });
 }
@@ -1179,8 +1269,9 @@ export function resHint(app: App, p: Planet): string {
 }
 
 function terrain(app: App, p: Planet): string {
-  const used = app.game.currentVisit?.used[`m${p.index}`] ?? 0;
-  const c = p.index >= MOON_BASE ? moonChallenge(p as Moon, used) : pickChallenge(p, used);
+  // o pouso em si já conta como usado quando o mapa é sorteado
+  const used = (app.game.currentVisit?.used[`m${p.index}`] ?? 0) + 1;
+  const c = pickTerrain(app, p, used);
   return c.challengeName ? ` · ⚠︎ ${c.challengeName}` : '';
 }
 

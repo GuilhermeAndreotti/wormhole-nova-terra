@@ -15,6 +15,7 @@ import { FAULTS } from '../game/resources';
 import { progress, Unlocks } from '../game/progress';
 import { AchievementDef } from '../game/codex';
 import { archivePage } from './archive';
+import { openCheatTerminal } from './cheats';
 
 export type Tab = 'mapa' | 'sistema' | 'nave' | 'diario' | 'transmissoes' | 'arquivo';
 
@@ -665,6 +666,7 @@ export class App {
       buttons: [
         { label: 'Como jogar', onClick: () => this.showModal({ title: 'Como jogar', body: howToPlay(), wide: true }) },
         { label: 'Arquivo', onClick: () => this.setTab('arquivo') },
+        { label: 'Cheats', onClick: () => openCheatTerminal(this) },
         { label: 'Tela inicial', onClick: () => { this.unsub?.(); this.showTitle(); } },
         { label: 'Voltar ao jogo', primary: true },
       ],
@@ -884,7 +886,7 @@ export class App {
     }, box);
     overlay.dataset.dismissable = opts.dismissable === false ? '0' : '1';
     mount(this.modalRoot, overlay);
-    (box.querySelector('.btn.primary') as HTMLButtonElement | null)?.focus();
+    (box.querySelector<HTMLElement>('[data-focus]') ?? box.querySelector<HTMLElement>('.btn.primary'))?.focus();
   }
 
   toast(msg: string, tone: 'good' | 'bad' | 'msg' | 'info' = 'info'): void {
@@ -905,7 +907,11 @@ export class App {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     const tabs: Record<string, Tab> = { '1': 'nave', '2': 'mapa', '3': 'sistema', '4': 'diario', '5': 'transmissoes', '6': 'arquivo' };
-    if (tabs[e.key]) this.setTab(tabs[e.key]);
+    // Tecla à esquerda do 1: ' no teclado ABNT2, ` no americano.
+    if (e.code === 'Backquote') {
+      e.preventDefault();
+      if (!e.repeat && !this.busy) { audio.click(); openCheatTerminal(this); }
+    } else if (tabs[e.key]) this.setTab(tabs[e.key]);
     else if (e.key.toLowerCase() === 't' && !e.repeat) { audio.click(); openStatusTerminal(this); }
     else if (this.tab === 'mapa') {
       if (e.key === '+' || e.key === '=') this.mapView.zoom(1.3);

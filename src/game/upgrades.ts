@@ -1,6 +1,6 @@
 import type { ResBag } from './resources';
 
-export type UpgradeId = 'estabilizador' | 'tanque' | 'scanner' | 'sondas' | 'coletor' | 'blindagem' | 'crio' | 'telescopio' | 'amortecedor' | 'feixe' | 'robo' | 'traje';
+export type UpgradeId = 'estabilizador' | 'tanque' | 'scanner' | 'sondas' | 'coletor' | 'blindagem' | 'crio' | 'telescopio' | 'amortecedor' | 'feixe' | 'robo' | 'traje' | 'mergulho';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -107,6 +107,13 @@ export const UPGRADES: UpgradeDef[] = [
     levels: ['Aguenta de −60 °C a 70 °C', 'Aguenta de −120 °C a 150 °C', 'Aguenta de −180 °C a 260 °C', 'Aguenta de −273 °C a 460 °C'],
     costs: [30, 55, 85],
     res: [{ gelo: 1 }, { gelo: 2, cristal: 2 }, { cristal: 3, liga: 1 }],
+  },
+  {
+    id: 'mergulho', name: 'Módulo de Mergulho', icon: '≈',
+    desc: 'Nadadeiras, lastro e reciclador de oxigênio para o traje. Sem ele, nos mundos oceânicos você só anda pela ilha e pela água rasa.',
+    levels: ['Só água rasa', 'Mergulha nos recifes (até 3 m)', 'Mergulha no abismo, mais rápido e gastando menos oxigênio'],
+    costs: [35, 60],
+    res: [{}, { gelo: 2, cristal: 1 }],
   },
 ];
 

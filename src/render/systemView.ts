@@ -3,6 +3,7 @@ import { STAR_INFO } from '../core/galaxy';
 import { planetLook, Planet, StarSystem } from '../core/system';
 import { habitColor } from '../core/habitability';
 import { RNG } from '../core/rng';
+import { planetCanvas } from './planetTex';
 import { MOON_INFO, ANOMALY_INFO, STATION_INFO } from '../core/destinations';
 
 const TILT = 0.5;
@@ -28,8 +29,8 @@ export class SystemView {
   private bgStars: { x: number; y: number; a: number; s: number }[] = [];
   private beltDots: { a: number; r: number; s: number }[] = [];
   private lastSys: StarSystem | null = null;
-  /** Superfície pré-desenhada de cada planeta (gerada uma vez, reaproveitada a cada quadro). */
-  private surfaces = new Map<string, HTMLCanvasElement>();
+  /** Esfera de cada planeta: mapa de projeção pronto e o último quadro desenhado. */
+  private surfaces = new Map<string, { c: HTMLCanvasElement; map: Int32Array; src: Uint8ClampedArray; out: ImageData; turn: number }>();
   private time = 0;
 
   constructor(canvas: HTMLCanvasElement, game: Game) {
@@ -421,113 +422,48 @@ export class SystemView {
     }
   }
 
-  /** Desenha a superfície do planeta uma vez: faixas, continentes, crateras ou rachaduras em facetas low-poly. */
+  /** Projeta a superfície procedural numa esfera que gira; só redesenha quando ela anda um pixel da textura. */
   private planetSurface(p: Planet, r: number): HTMLCanvasElement {
-    const key = `${p.seed}:${p.kind}:${Math.round(r)}`;
-    const hit = this.surfaces.get(key);
-    if (hit) return hit;
-    const k = planetLook(p);
+    const TW = 256;
+    const TH = 128;
     const S = Math.max(16, Math.ceil(r * 2 * this.dpr * 1.5));
-    const c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d')!;
-    const rng = new RNG(p.seed % 2147483647 || 7);
-    const mix = (t: number) => lerpHex(k.c1, k.c2, t);
-    g.fillStyle = mix(0.35);
-    g.fillRect(0, 0, S, S);
-    // facetas: grade triangular com tons levemente diferentes (visual low-poly)
-    const cells = p.gas ? 6 : 7;
-    const step = S / cells;
-    const jit = (i: number, j: number): [number, number] => {
-      const h = Math.sin(i * 12.9898 + j * 78.233 + p.seed) * 43758.5453;
-      const f = h - Math.floor(h);
-      return [i * step + (f - 0.5) * step * 0.6, j * step + (((f * 7) % 1) - 0.5) * step * 0.6];
-    };
-    for (let j = -1; j <= cells; j++) {
-      for (let i = -1; i <= cells; i++) {
-        const a = jit(i, j), b = jit(i + 1, j), cc = jit(i, j + 1), d = jit(i + 1, j + 1);
-        for (const tri of [[a, b, cc], [b, d, cc]]) {
-          const cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3 / S;
-          let t: number;
-          if (p.gas) t = 0.5 + 0.5 * Math.sin(cy * 22 + Math.sin(i * 0.7) * 0.6 + (p.seed % 7));
-          else t = 0.25 + rng.next() * 0.35;
-          g.fillStyle = mix(Math.round(t * 5) / 5);
-          g.beginPath();
-          g.moveTo(...tri[0]);
-          g.lineTo(...tri[1]);
-          g.lineTo(...tri[2]);
-          g.closePath();
-          g.fill();
-        }
+    const key = `${p.seed}:${p.kind}:${S}`;
+    const turn = Math.floor((this.time / (p.gas ? 110 : 220)) + (p.seed % TW)) % TW;
+    let e = this.surfaces.get(key);
+    if (!e) {
+      const k = planetLook(p);
+      const src = planetCanvas({ kind: p.kind, c1: k.c1, c2: k.c2, seed: p.seed }, TW);
+      const c = document.createElement('canvas');
+      c.width = c.height = S;
+      // para cada pixel do disco: linha e coluna da textura
+      const map = new Int32Array(S * S * 2);
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const nx = ((x + 0.5) / S) * 2 - 1;
+        const ny = ((y + 0.5) / S) * 2 - 1;
+        const d = Math.min(0.999, Math.hypot(nx, ny));
+        const f = d / (Math.hypot(nx, ny) || 1);
+        const lat = Math.asin(ny * f);
+        const lon = Math.atan2(nx * f, Math.sqrt(1 - d * d));
+        map[(y * S + x) * 2] = Math.min(TH - 1, Math.floor((lat / Math.PI + 0.5) * TH));
+        map[(y * S + x) * 2 + 1] = Math.floor((lon / (Math.PI * 2) + 0.5) * TW);
       }
+      e = { c, map, src: src.getContext('2d')!.getImageData(0, 0, TW, TH).data, out: c.getContext('2d')!.createImageData(S, S), turn: -1 };
+      this.surfaces.set(key, e);
+      if (this.surfaces.size > 60) this.surfaces.delete(this.surfaces.keys().next().value!);
     }
-    const blob = (cx: number, cy: number, rad: number, color: string, sides = 7) => {
-      g.fillStyle = color;
-      g.beginPath();
-      for (let i = 0; i < sides; i++) {
-        const a = (i / sides) * Math.PI * 2;
-        const rr = rad * (0.65 + rng.next() * 0.5);
-        const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
-        if (i) g.lineTo(px, py); else g.moveTo(px, py);
+    if (e.turn !== turn) {
+      e.turn = turn;
+      const { map, src, out } = e;
+      for (let i = 0; i < S * S; i++) {
+        const k = (map[i * 2] * TW + ((map[i * 2 + 1] + turn) % TW)) * 4;
+        out.data[i * 4] = src[k];
+        out.data[i * 4 + 1] = src[k + 1];
+        out.data[i * 4 + 2] = src[k + 2];
+        out.data[i * 4 + 3] = 255;
       }
-      g.closePath();
-      g.fill();
-    };
-    switch (p.kind) {
-      case 'terrestre':
-      case 'oceanico': {
-        g.fillStyle = k.c2;
-        g.fillRect(0, 0, S, S);
-        const n = p.kind === 'oceanico' ? 3 : 6;
-        for (let i = 0; i < n; i++) blob(rng.next() * S, rng.next() * S, S * (0.1 + rng.next() * 0.18), k.c1);
-        g.globalAlpha = 0.55;
-        for (let i = 0; i < 5; i++) g.fillRect(rng.next() * S, rng.next() * S, S * (0.2 + rng.next() * 0.3), Math.max(1, S * 0.025));
-        g.globalAlpha = 1;
-        g.fillStyle = 'rgba(240,248,255,.85)';
-        g.fillRect(0, 0, S, S * 0.08);
-        g.fillRect(0, S * 0.93, S, S * 0.07);
-        break;
-      }
-      case 'gelado':
-        g.strokeStyle = lerpHex(k.c2, '#ffffff', 0.2);
-        g.lineWidth = Math.max(1, S * 0.015);
-        for (let i = 0; i < 6; i++) {
-          g.beginPath();
-          g.moveTo(rng.next() * S, rng.next() * S);
-          for (let s = 0; s < 3; s++) g.lineTo(rng.next() * S, rng.next() * S);
-          g.stroke();
-        }
-        break;
-      case 'lava':
-        g.fillStyle = k.c2;
-        g.fillRect(0, 0, S, S);
-        g.strokeStyle = k.c1;
-        g.lineWidth = Math.max(1, S * 0.03);
-        for (let i = 0; i < 7; i++) {
-          g.beginPath();
-          g.moveTo(rng.next() * S, rng.next() * S);
-          for (let s = 0; s < 3; s++) g.lineTo(rng.next() * S, rng.next() * S);
-          g.stroke();
-        }
-        break;
-      case 'arido':
-      case 'deserto':
-        for (let i = 0; i < 7; i++) {
-          const cx = rng.next() * S, cy = rng.next() * S, rad = S * (0.04 + rng.next() * 0.07);
-          blob(cx, cy, rad, 'rgba(0,0,0,.22)', 6);
-          blob(cx - rad * 0.2, cy - rad * 0.2, rad * 0.6, 'rgba(255,255,255,.08)', 6);
-        }
-        break;
-      case 'toxico':
-      case 'estufa':
-        g.globalAlpha = 0.35;
-        for (let i = 0; i < 6; i++) g.fillRect(0, rng.next() * S, S, S * (0.04 + rng.next() * 0.06));
-        g.globalAlpha = 1;
-        break;
+      e.c.getContext('2d')!.putImageData(out, 0, 0);
     }
-    this.surfaces.set(key, c);
-    if (this.surfaces.size > 120) this.surfaces.delete(this.surfaces.keys().next().value!);
-    return c;
+    return e.c;
   }
 
   private drawBlackHole(name: string, supermassive: boolean): void {
@@ -597,13 +533,6 @@ export class SystemView {
     ctx.fillText('Nenhuma estrela ao alcance dos sensores. Abra o mapa e salte novamente.', this.w / 2, this.h / 2 + 16);
     ctx.textAlign = 'left';
   }
-}
-
-function lerpHex(a: string, b: string, t: number): string {
-  const x = parseInt(a.slice(1), 16);
-  const y = parseInt(b.slice(1), 16);
-  const ch = (s: number) => Math.round(((x >> s) & 255) + ((((y >> s) & 255) - ((x >> s) & 255)) * t));
-  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
 }
 
 function hexA(hex: string, a: number): string {

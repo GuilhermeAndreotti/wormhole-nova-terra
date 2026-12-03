@@ -423,3 +423,352 @@ export function nebulaTexture(): THREE.Texture {
     return t;
   });
 }
+
+// ===================== Solos por bioma, líquidos e estações =====================
+
+export type GroundKind = 'grama' | 'musgo' | 'gelo' | 'basalto' | 'areia' | 'rocha' | 'regolito';
+
+/** Detalhe do solo de cada bioma (quase branco: a cor vem do planeta). Cobre vários metros. */
+export function soilTexture(kind: GroundKind): THREE.Texture {
+  return cached(`solo:${kind}`, () => {
+    const S = 512;
+    const r = rng(700 + kind.length * 31 + kind.charCodeAt(0));
+    const [c, g] = canvas(S);
+    const n = fbm(S, 90 + kind.charCodeAt(0), [4, 8, 16, 32, 64]);
+    const n2 = fbm(S, 190 + kind.charCodeAt(1), [3, 6, 12]);
+    const img = g.createImageData(S, S);
+    for (let k = 0; k < S * S; k++) {
+      const y = Math.floor(k / S);
+      let f = 0.66 + n[k] * 0.46;
+      if (kind === 'areia') f = 0.78 + n[k] * 0.16 + 0.09 * Math.sin(((y + n2[k] * 120) / S) * Math.PI * 2 * 22);
+      else if (kind === 'gelo') f = 0.84 + n2[k] * 0.2;
+      else if (kind === 'basalto') f = 0.5 + Math.round(n[k] * 8) / 8 * 0.55;
+      else if (kind === 'grama' || kind === 'musgo') f = 0.6 + n2[k] * 0.35 + n[k] * 0.2;
+      else if (kind === 'rocha') f = 0.62 + Math.round((n[k] * 0.6 + n2[k] * 0.4) * 9) / 9 * 0.5;
+      img.data[k * 4] = img.data[k * 4 + 1] = img.data[k * 4 + 2] = Math.min(255, f * 255);
+      img.data[k * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // desenha repetido nas bordas, para a textura não ter emenda
+    const wrap = (x: number, y: number, m: number, fn: (x: number, y: number) => void) => {
+      const xs = x < m ? [0, S] : x > S - m ? [0, -S] : [0];
+      const ys = y < m ? [0, S] : y > S - m ? [0, -S] : [0];
+      for (const dx of xs) for (const dy of ys) fn(x + dx, y + dy);
+    };
+    const crack = (count: number, len: number, style: string, lw: number) => {
+      g.strokeStyle = style;
+      g.lineWidth = lw;
+      for (let i = 0; i < count; i++) {
+        const pts: [number, number][] = [[0, 0]];
+        let a = r() * 6.28;
+        for (let k = 0; k < 7; k++) {
+          a += (r() - 0.5) * 1.3;
+          pts.push([pts[k][0] + Math.cos(a) * len, pts[k][1] + Math.sin(a) * len]);
+        }
+        wrap(r() * S, r() * S, len * 7, (x, y) => {
+          g.beginPath();
+          pts.forEach(([px, py], k) => (k ? g.lineTo(x + px, y + py) : g.moveTo(x + px, y + py)));
+          g.stroke();
+        });
+      }
+    };
+    const stones = (count: number, max: number) => {
+      for (let i = 0; i < count; i++) {
+        const s = 1.5 + r() * max;
+        const rot = r() * 6;
+        const l = 0.12 + r() * 0.22;
+        wrap(r() * S, r() * S, 14, (x, y) => {
+          g.fillStyle = 'rgba(0,0,0,.28)';
+          poly(g, x + s * 0.3, y + s * 0.35, s, 6, rot);
+          g.fillStyle = `rgba(255,255,255,${l})`;
+          poly(g, x, y, s, 6, rot);
+        });
+      }
+    };
+    switch (kind) {
+      case 'grama':
+        g.lineWidth = 1.5;
+        for (let i = 0; i < 4200; i++) {
+          const h = 4 + r() * 7;
+          const t = (r() - 0.5) * 5;
+          g.strokeStyle = r() < 0.5 ? 'rgba(0,0,0,.17)' : 'rgba(255,255,235,.22)';
+          wrap(r() * S, r() * S, 12, (x, y) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + t, y - h); g.stroke(); });
+        }
+        stones(25, 3);
+        break;
+      case 'musgo':
+        for (let i = 0; i < 420; i++) {
+          const s = 3 + r() * 11;
+          const l = r() < 0.5;
+          wrap(r() * S, r() * S, 16, (x, y) => { g.fillStyle = l ? 'rgba(0,0,0,.1)' : 'rgba(255,255,255,.13)'; g.beginPath(); g.arc(x, y, s, 0, 6.3); g.fill(); });
+        }
+        break;
+      case 'gelo':
+        crack(16, 26, 'rgba(40,90,140,.34)', 2.4);
+        crack(20, 14, 'rgba(255,255,255,.75)', 1.2);
+        break;
+      case 'basalto':
+        crack(34, 22, 'rgba(0,0,0,.5)', 3);
+        stones(50, 4);
+        break;
+      case 'areia':
+        stones(45, 3);
+        break;
+      case 'rocha':
+        crack(18, 24, 'rgba(0,0,0,.32)', 2);
+        stones(120, 6);
+        break;
+      case 'regolito':
+        for (let i = 0; i < 60; i++) {
+          const s = 4 + r() * r() * 26;
+          wrap(r() * S, r() * S, 32, (x, y) => {
+            const gr = g.createRadialGradient(x + s * 0.2, y + s * 0.2, 0, x, y, s);
+            gr.addColorStop(0, 'rgba(0,0,0,.26)');
+            gr.addColorStop(0.72, 'rgba(0,0,0,.12)');
+            gr.addColorStop(0.86, 'rgba(255,255,255,.3)');
+            gr.addColorStop(1, 'rgba(255,255,255,0)');
+            g.fillStyle = gr;
+            g.beginPath();
+            g.arc(x, y, s, 0, 6.3);
+            g.fill();
+          });
+        }
+        stones(70, 3);
+        break;
+    }
+    return toTex(c);
+  });
+}
+
+/** Água/ácido: rede de reflexos claros. Lava: crosta escura com veios (também serve de brilho). */
+export function liquidTexture(lava: boolean): THREE.Texture {
+  return cached(`liquido:${lava}`, () => {
+    const S = 256;
+    const [c, g] = canvas(S);
+    const a = fbm(S, lava ? 301 : 311, [4, 8, 16]);
+    const b = fbm(S, lava ? 302 : 312, [5, 10, 20]);
+    const img = g.createImageData(S, S);
+    for (let k = 0; k < S * S; k++) {
+      const vein = Math.pow(Math.max(0, 1 - Math.abs(a[k] - b[k]) * (lava ? 5 : 7)), lava ? 1.4 : 3);
+      const f = lava ? 0.16 + vein * 0.84 : 0.66 + a[k] * 0.14 + vein * 0.3;
+      img.data[k * 4] = Math.min(255, f * 255);
+      img.data[k * 4 + 1] = Math.min(255, (lava ? f * f : f) * 255);
+      img.data[k * 4 + 2] = Math.min(255, (lava ? f * f * 0.7 : f) * 255);
+      img.data[k * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return toTex(c);
+  });
+}
+
+/** Piso e parede próprios de cada tipo de estação. */
+export function stationTextures(kind: 'abandonada' | 'posto' | 'farol'): { floor: THREE.Texture; wall: THREE.Texture } {
+  const floor = cached(`est-piso:${kind}`, () => {
+    const S = 256;
+    const r = rng(kind.length * 77);
+    const [c, g] = canvas(S);
+    if (kind === 'posto') {
+      // tábuas gastas com frisos de latão
+      for (let i = 0; i < 4; i++) {
+        const k = 0.86 + r() * 0.28;
+        g.fillStyle = `rgb(${112 * k},${74 * k},${46 * k})`;
+        g.fillRect(0, i * 64, S, 64);
+        g.strokeStyle = 'rgba(40,20,8,.35)';
+        g.lineWidth = 1;
+        for (let j = 0; j < 7; j++) {
+          const y = i * 64 + 6 + j * 8 + r() * 3;
+          g.beginPath();
+          g.moveTo(0, y);
+          g.bezierCurveTo(80, y + (r() - 0.5) * 9, 170, y + (r() - 0.5) * 9, S, y);
+          g.stroke();
+        }
+        g.fillStyle = '#20120a';
+        g.fillRect(0, i * 64, S, 3);
+        const x = (i % 2) * 128 + 40;
+        g.fillRect(x, i * 64, 3, 64);
+        rivet(g, x - 8, i * 64 + 32, 3, '#d8a850');
+        rivet(g, x + 11, i * 64 + 32, 3, '#d8a850');
+      }
+    } else if (kind === 'farol') {
+      g.fillStyle = '#3a3158';
+      g.fillRect(0, 0, S, S);
+      const tri: [number, number][][] = [[[0, 0], [128, 0], [64, 128]], [[128, 0], [256, 0], [192, 128]], [[64, 128], [192, 128], [128, 0]], [[64, 128], [192, 128], [128, 256]], [[0, 256], [128, 256], [64, 128]], [[128, 256], [256, 256], [192, 128]]];
+      for (const t of tri) {
+        const k = 0.75 + r() * 0.5;
+        g.fillStyle = `rgb(${72 * k},${60 * k},${118 * k})`;
+        g.beginPath();
+        t.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath();
+        g.fill();
+        g.strokeStyle = 'rgba(190,160,255,.5)';
+        g.lineWidth = 2;
+        g.stroke();
+      }
+    } else {
+      g.fillStyle = '#39404c';
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) bevel(g, i * 128 + 3, j * 128 + 3, 122, 122, 'rgba(200,215,235,.25)', 'rgba(0,0,0,.6)', 3);
+      for (let i = 0; i < 16; i++) {
+        const x = r() * S, y = r() * S, s = 10 + r() * 34;
+        const gr = g.createRadialGradient(x, y, 0, x, y, s);
+        gr.addColorStop(0, 'rgba(126,66,30,.6)');
+        gr.addColorStop(1, 'rgba(126,66,30,0)');
+        g.fillStyle = gr;
+        g.fillRect(x - s, y - s, s * 2, s * 2);
+      }
+    }
+    grime(g, S, 400 + kind.length, kind === 'abandonada' ? 0.55 : 0.28);
+    return toTex(c);
+  });
+  const wall = cached(`est-parede:${kind}`, () => {
+    const S = 256;
+    const r = rng(kind.length * 91);
+    const [c, g] = canvas(S);
+    if (kind === 'posto') {
+      g.fillStyle = '#8a4f34';
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = i % 2 ? '#94573a' : '#7f4630';
+        g.fillRect(i * 64 + 2, 0, 60, S);
+      }
+      // faixa de azulejos coloridos e rodapé de latão
+      const cols = ['#e8b04a', '#2f9a94', '#d8573f', '#f0e2c0'];
+      for (let i = 0; i < 8; i++) {
+        g.fillStyle = cols[i % 4];
+        g.beginPath();
+        g.moveTo(i * 32 + 16, 66);
+        g.lineTo(i * 32 + 31, 84);
+        g.lineTo(i * 32 + 16, 102);
+        g.lineTo(i * 32 + 1, 84);
+        g.closePath();
+        g.fill();
+      }
+      g.fillStyle = '#d8a850';
+      g.fillRect(0, 58, S, 5);
+      g.fillRect(0, 105, S, 5);
+      g.fillRect(0, S - 26, S, 26);
+      g.fillStyle = 'rgba(60,30,10,.5)';
+      g.fillRect(0, S - 26, S, 3);
+    } else if (kind === 'farol') {
+      const gr = g.createLinearGradient(0, 0, 0, S);
+      gr.addColorStop(0, '#8d78d8');
+      gr.addColorStop(1, '#352a66');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 22; i++) {
+        const x = r() * S, w = 16 + r() * 34, y = r() * S * 0.6;
+        g.fillStyle = r() < 0.5 ? 'rgba(220,200,255,.16)' : 'rgba(20,8,60,.22)';
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + w, y + 40);
+        g.lineTo(x + w * 0.6, S);
+        g.lineTo(x - w * 0.3, S);
+        g.closePath();
+        g.fill();
+      }
+      g.strokeStyle = 'rgba(200,240,255,.8)';
+      g.lineWidth = 3;
+      for (let i = 0; i < 4; i++) {
+        const x = 32 + i * 64;
+        g.beginPath();
+        g.arc(x, 118, 11, r() * 6, r() * 6 + 4);
+        g.moveTo(x - 10, 148);
+        g.lineTo(x + 10, 148 + (i % 2) * 14);
+        g.stroke();
+      }
+    } else {
+      g.fillStyle = '#48505c';
+      g.fillRect(0, 0, S, S);
+      bevel(g, 8, 8, S - 16, 140, 'rgba(210,220,240,.25)', 'rgba(0,0,0,.6)', 3);
+      bevel(g, 8, 160, S - 16, 88, 'rgba(210,220,240,.2)', 'rgba(0,0,0,.6)', 3);
+      g.fillStyle = 'rgba(232,181,42,.55)';
+      g.fillRect(8, 150, S - 16, 7);
+      g.fillStyle = '#0a0c10';
+      g.fillRect(150, 34, 66, 44);
+      g.strokeStyle = '#a05a30';
+      g.lineWidth = 4;
+      for (let i = 0; i < 4; i++) {
+        g.beginPath();
+        g.moveTo(156 + i * 15, 36);
+        g.quadraticCurveTo(150 + i * 18, 64, 160 + i * 13, 84 + r() * 22);
+        g.stroke();
+      }
+      for (let i = 0; i < 12; i++) {
+        const x = r() * S, y = r() * 170;
+        const gr = g.createLinearGradient(0, y, 0, y + 80);
+        gr.addColorStop(0, 'rgba(130,66,28,.6)');
+        gr.addColorStop(1, 'rgba(130,66,28,0)');
+        g.fillStyle = gr;
+        g.fillRect(x, y, 3 + r() * 9, 80);
+      }
+    }
+    grime(g, S, 440 + kind.length, kind === 'abandonada' ? 0.5 : 0.2);
+    return toTex(c);
+  });
+  return { floor, wall };
+}
+
+/** Tecido metálico do manto do mercador: losangos e fios brilhantes. */
+export function robeTexture(): THREE.Texture {
+  return cached('manto', () => {
+    const S = 256;
+    const [c, g] = canvas(S);
+    g.fillStyle = '#4b3a72';
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 16; i++) {
+      g.fillStyle = i % 2 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.16)';
+      g.fillRect(i * 16, 0, 9, S);
+    }
+    g.strokeStyle = '#e0b860';
+    g.lineWidth = 3;
+    for (const y of [26, 38, S - 40, S - 14]) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
+    for (let i = 0; i < 8; i++) {
+      g.fillStyle = i % 2 ? '#5af0d8' : '#e0b860';
+      poly(g, i * 32 + 16, S - 27, 8, 4, 0);
+    }
+    return toTex(c);
+  });
+}
+
+/** Letreiro luminoso do posto. */
+export function signTexture(text: string, color: string): THREE.Texture {
+  return cached(`letreiro:${text}`, () => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 128;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#160d12';
+    g.fillRect(0, 0, 512, 128);
+    g.strokeStyle = color;
+    g.lineWidth = 6;
+    g.shadowColor = color;
+    g.shadowBlur = 16;
+    g.strokeRect(14, 14, 484, 100);
+    g.fillStyle = '#fff4dc';
+    g.font = 'bold 66px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 256, 68, 450);
+    return toTex(c);
+  });
+}
+
+/** Anéis planetários: faixas concêntricas com falhas. */
+export function ringTexture(): THREE.Texture {
+  return cached('aneis', () => {
+    const S = 512;
+    const r = rng(881);
+    const [c, g] = canvas(S);
+    for (let i = 0; i < 46; i++) {
+      const rad = S * (0.32 + (i / 46) * 0.175);
+      const gap = i === 27 || i === 28;
+      const v = 190 + r() * 65;
+      g.strokeStyle = `rgba(${v},${v * 0.94},${v * 0.84},${gap ? 0.03 : 0.25 + r() * 0.7})`;
+      g.lineWidth = 2.4;
+      g.beginPath();
+      g.arc(S / 2, S / 2, rad, 0, Math.PI * 2);
+      g.stroke();
+    }
+    return toTex(c);
+  });
+}

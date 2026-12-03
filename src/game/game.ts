@@ -1555,6 +1555,28 @@ export class Game {
     return { ok: true, msg: `${def.name} → nível ${lvl + 1}.` };
   }
 
+  /** Cheat: instala todos os upgrades no nível máximo, sem custo nem passagem de tempo. */
+  maxUpgrades(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    if (this.allMaxed) return { ok: false, msg: 'Todos os upgrades já estão no máximo.' };
+    for (const u of UPGRADES) this.state.upgrades[u.id] = u.costs.length;
+    this.addLog('Código supernova aceito: todos os upgrades no nível máximo.', 'good');
+    this.changed();
+    return { ok: true, msg: 'Todos os upgrades no nível máximo.' };
+  }
+
+  /** Cheat: 9999 de materiais, recursos especiais e essência de buraco negro. */
+  fillResources(): ActionResult {
+    if (this.state.ended) return { ok: false, msg: 'Missão encerrada.' };
+    const n = 9999;
+    this.state.materials = n;
+    this.state.res = { cristal: n, gelo: n, liga: n };
+    this.state.essence = n;
+    this.addLog(`Código motherlode aceito: ${n} de todos os materiais.`, 'good');
+    this.changed();
+    return { ok: true, msg: `${n} de materiais, ◇ cristais, ❅ gelo, ◆ liga e ✺ essência.` };
+  }
+
   /** Chance de a declaração ser interceptada ("a floresta escuta"). */
   exposureRisk(mode: DeclareMode): number {
     const v = this.state.visibility / 100;
